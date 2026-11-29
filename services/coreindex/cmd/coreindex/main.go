@@ -2630,12 +2630,20 @@ func main() {
 			case nil:
 				stalls.reset()
 			case *transientReadError:
+				if e.block != stalls.block {
+					if err := traceStartError(traceConfig, e.block); err != nil {
+						logger.Fatal("%v", err)
+					}
+				}
 				now := time.Now()
 				if stalls.onTransient(e.block, now, stallEscalationThreshold*time.Second) {
 					logger.Error("Sync stalled at block %d for %s — nodeos may be down (still retrying)",
 						e.block, stalls.stalledFor(now).Round(time.Second))
 				}
 			case *fatalReadError:
+				if err := traceStartError(traceConfig, e.block); err != nil {
+					logger.Fatal("%v", err)
+				}
 				logger.Fatal("%v", e)
 			default:
 				if errors.Is(syncErr, appendlog.ErrNonContiguousWrite) {

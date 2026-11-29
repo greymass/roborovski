@@ -87,3 +87,24 @@ func classifyStrideTail(ps *processedStride, end uint32) error {
 	}
 	return &fatalReadError{block: ps.incompleteFrom, cause: ps.readErr}
 }
+
+// traceStartError returns why the trace files can never hold block, or nil when they still might.
+func traceStartError(conf *tracereader.Config, block uint32) error {
+	l, err := tracereader.ReadLayout(conf)
+	if err != nil {
+		return nil
+	}
+	if l.Lowest > block {
+		return fmt.Errorf("trace files in %s start at block %d, above block %d where trace ingestion resumes, so they will never hold it; start the trace nodeos from a snapshot at or below block %d, or return to direct ingestion",
+			conf.Dir, l.Lowest, block, block-1)
+	}
+	if l.Lowest == 0 {
+		for _, s := range l.Strides {
+			if s != conf.Stride {
+				return fmt.Errorf("trace files in %s use stride %d, but coreindex reads stride %d; set --stride %d to match trace-slice-stride",
+					conf.Dir, s, conf.Stride, s)
+			}
+		}
+	}
+	return nil
+}

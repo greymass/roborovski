@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -428,4 +429,72 @@ func openSliceIndex(filename string, conf *Config) (*os.File, error) {
 	}
 
 	return f, nil
+}
+
+type Layout struct {
+	Strides []uint32 // distinct strides named by trace_index files, ascending
+	Lowest  uint32   // lowest block in the configured stride's files; 0 when they hold none
+}
+
+// ReadLayout reports which strides the trace directory holds and the lowest block its configured-stride files hold.
+func ReadLayout(conf *Config) (Layout, error) {
+	var l Layout
+	entries, err := os.ReadDir(conf.Dir)
+	if err != nil {
+		return l, err
+	}
+	seen := map[uint32]bool{}
+	var own []string
+	for _, e := range entries {
+		var lb, ub uint64
+		if n, _ := fmt.Sscanf(e.Name(), "trace_index_%010d-%010d.log", &lb, &ub); n != 2 || ub <= lb {
+			continue
+		}
+		s := uint32(ub - lb)
+		if !seen[s] {
+			seen[s] = true
+			l.Strides = append(l.Strides, s)
+		}
+		if s == conf.Stride {
+			own = append(own, e.Name())
+		}
+	}
+	sort.Slice(l.Strides, func(i, j int) bool { return l.Strides[i] < l.Strides[j] })
+	sort.Strings(own)
+	for _, name := range own {
+		low, err := lowestIndexedBlock(fmt.Sprintf("%s/%s", conf.Dir, name), conf)
+		if err != nil {
+			return l, err
+		}
+		if low != 0 {
+			l.Lowest = low
+			break
+		}
+	}
+	return l, nil
+}
+
+func lowestIndexedBlock(filename string, conf *Config) (uint32, error) {
+	f, err := openSliceIndex(filename, conf)
+	if errors.Is(err, ErrNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	var low uint32
+	var entry IndexEntryVariant
+	dec := chain.NewDecoder(f)
+	for {
+		if err := dec.DecodeVariant(&entry); err != nil {
+			if err == io.EOF || errors.Is(err, io.ErrUnexpectedEOF) {
+				return low, nil
+			}
+			return 0, err
+		}
+		if entry.Block != nil && (low == 0 || entry.Block.Number < low) {
+			low = entry.Block.Number
+		}
+	}
 }

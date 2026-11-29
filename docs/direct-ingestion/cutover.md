@@ -74,7 +74,7 @@ The examples use core storage at `/data/roborovski/core` and the ABI cache at `/
      --chain-id <chain id> --trace-dir /data/nodeos/traces --stride 10000
    ```
 
-   Continue on exit 0. A blocked `trace input` check means the trace files do not hold H+1 yet.
+   Continue on exit 0. A blocked `trace input` check means the trace files do not hold H+1; its detail adds the block they start at, or the stride they use, when either rules H+1 out.
 
 5. **Replace the follower with the trace writer.** Stop coreindex in follower mode, then start it with [`examples/coreindex-trace.conf`](examples/coreindex-trace.conf). It reads trace files from H+1 onward, and the published head passes H. actionindex and txindex continue without a reindex.
 
@@ -84,9 +84,14 @@ A replacement writer that finds a mismatch at startup exits before it writes, le
 
 - nodeos started from a snapshot above H reports `nodeos is irreversible through block R but cannot name block H+1`. Start it again on an empty data directory from a snapshot at or below H.
 - A snapshot whose block ID differs from the store at the same height fails the preflight's `snapshot` check, and the plugin stops with `block N is <id> in nodeos but <id> in committed history`. The snapshot belongs to another chain or fork; take one from this chain.
-- coreindex in trace ingestion without trace files for H+1 exits with an error that names the trace files. Let the trace nodeos run past H, or point `trace-dir` at the right directory.
+- coreindex in trace ingestion exits when the trace files start above H+1, with `trace files in <trace dir> start at block S+1, above block H+1 where trace ingestion resumes`. The trace nodeos started from a snapshot above H. Start it again on an empty data directory from a snapshot at or below H.
+- coreindex in trace ingestion exits with `trace files in <trace dir> use stride 10000, but coreindex reads stride 500` when its `--stride` differs from the trace nodeos's `trace-slice-stride`. The trace preflight's `trace input` check names the same stride. Set `--stride` to match.
+- While the trace files end below H+1, coreindex in trace ingestion waits and logs `Sync stalled at block H+1` every 30 seconds. Let the trace nodeos run past H, or point `trace-dir` at the right directory.
 - A second writer on the same store, such as coreindex in trace ingestion while nodeos with the plugin runs, fails to take the writer lock and changes nothing.
+- A service started with a socket path that a running service listens on exits with `socket <path>: another process is listening on this socket` and leaves that socket in place. Stop the running service first, or give the new one other socket paths.
 
 A writer that stops part way through step 4 or 5 leaves the store at its last commit. Starting the same writer again resumes from there. Returning to the former method is another cutover in the other direction, with the same steps.
+
+nodeos that exits uncleanly during a cutover, from a crash, a kill or a power loss, refuses its data directory on the next start with `database dirty flag set (likely due to unclean shutdown): replay required`. The store is still at its last commit. Move the data directory aside and start nodeos again from the same snapshot on an empty data directory; the plugin accepts any snapshot at or below its committed head and resumes after that head. The same applies to the trace-patched nodeos, whose trace files then start again from the snapshot.
 
 The plugin's buffer directory stays in core storage after a cutover to trace ingestion. Leave it: on its next start the plugin discards every buffered block at or below the committed head. Deleting it while nodeos is stopped is also safe, because it holds no committed history.

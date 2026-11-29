@@ -269,3 +269,28 @@ func TestPreflightRetriesWhileTheManifestMoves(t *testing.T) {
 		t.Fatalf("result %s after %d attempts", r.Result, r.Attempts)
 	}
 }
+
+func TestPreflightTraceNamesLayout(t *testing.T) {
+	core, abi := store(t, 100, 2, 250)
+	o := direct(core, abi, nil)
+	o.Target, o.SliceSpan = TargetTrace, 100
+	o.TraceCovers = func(uint32) (bool, error) { return false, nil }
+
+	o.TraceLayout = func() (TraceLayout, error) {
+		return TraceLayout{Dir: "/traces", Stride: 500, Strides: []uint32{10000}}, nil
+	}
+	r := Run(o)
+	expect(t, r, ResultBlocked, "trace input", Fail)
+	if d := check(t, r, "trace input").Detail; !strings.Contains(d, "stride 10000") || !strings.Contains(d, "/traces") {
+		t.Fatalf("detail %q does not name the other stride and directory", d)
+	}
+
+	o.TraceLayout = func() (TraceLayout, error) {
+		return TraceLayout{Dir: "/traces", Stride: 100, Strides: []uint32{100}, Lowest: 400}, nil
+	}
+	r = Run(o)
+	expect(t, r, ResultBlocked, "trace input", Fail)
+	if d := check(t, r, "trace input").Detail; !strings.Contains(d, "start at block 400") || strings.Contains(d, "stride") {
+		t.Fatalf("detail %q, want the lowest block and no stride note", d)
+	}
+}

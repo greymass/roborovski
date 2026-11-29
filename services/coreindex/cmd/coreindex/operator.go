@@ -119,6 +119,10 @@ func runPreflight(cfg *Config, traceConfig *tracereader.Config) {
 			}
 			return len(blocks) > 0 && blocks[0].BlockNum == block, nil
 		}
+		o.TraceLayout = func() (preflight.TraceLayout, error) {
+			l, err := tracereader.ReadLayout(traceConfig)
+			return preflight.TraceLayout{Dir: traceConfig.Dir, Stride: traceConfig.Stride, Strides: l.Strides, Lowest: l.Lowest}, err
+		}
 	default:
 		logger.Fatal("--preflight needs --preflight-target direct or --preflight-target trace")
 	}

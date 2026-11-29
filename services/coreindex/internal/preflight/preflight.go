@@ -69,8 +69,16 @@ type Options struct {
 
 	Snapshot     *SnapshotInfo // direct ingestion's starting snapshot, nil when none was given
 	TraceCovers  func(block uint32) (bool, error)
+	TraceLayout  func() (TraceLayout, error)
 	Attempts     int
 	RetryBackoff time.Duration
+}
+
+type TraceLayout struct {
+	Dir     string
+	Stride  uint32
+	Strides []uint32 // strides named by the trace files present
+	Lowest  uint32   // lowest block in files of Stride; 0 when none
 }
 
 type Check struct {
@@ -405,8 +413,28 @@ func checkTrace(r *Report, o Options) {
 	case err != nil:
 		r.add("trace input", Unknown, "cannot read trace files for block %d: %v", next, err)
 	case !ok:
-		r.add("trace input", Fail, "trace files do not hold block %d, where trace ingestion resumes", next)
+		r.add("trace input", Fail, "trace files do not hold block %d, where trace ingestion resumes%s", next, traceLayoutDetail(o, next))
 	default:
 		r.add("trace input", Pass, "trace files hold block %d, where trace ingestion resumes", next)
 	}
+}
+
+func traceLayoutDetail(o Options, next uint32) string {
+	if o.TraceLayout == nil {
+		return ""
+	}
+	l, err := o.TraceLayout()
+	if err != nil {
+		return fmt.Sprintf("; cannot list the trace directory: %v", err)
+	}
+	var d string
+	for _, s := range l.Strides {
+		if s != l.Stride {
+			d += fmt.Sprintf("; trace files in %s use stride %d, and coreindex reads stride %d (set --stride to match trace-slice-stride)", l.Dir, s, l.Stride)
+		}
+	}
+	if l.Lowest > next {
+		d += fmt.Sprintf("; trace files in %s start at block %d", l.Dir, l.Lowest)
+	}
+	return d
 }
