@@ -74,7 +74,7 @@ The examples use core storage at `/data/roborovski/core` and the ABI cache at `/
      --chain-id <chain id> --trace-dir /data/nodeos/traces --stride 10000
    ```
 
-   Continue on exit 0. A blocked `trace input` check means the trace files do not hold H+1; its detail adds the block they start at, or the stride they use, when either rules H+1 out.
+   Continue on exit 0. A blocked `trace input` check means the trace files do not hold H+1; its detail adds the block they start at, or the stride they use, when either rules H+1 out. A blocked `trace identity` check means the trace files hold another chain or branch at H+1.
 
 5. **Replace the follower with the trace writer.** Stop coreindex in follower mode, then start it with [`examples/coreindex-trace.conf`](examples/coreindex-trace.conf). It reads trace files from H+1 onward, and the published head passes H. actionindex and txindex continue without a reindex.
 
@@ -86,6 +86,7 @@ A replacement writer that finds a mismatch at startup exits before it writes, le
 - A snapshot whose block ID differs from the store at the same height fails the preflight's `snapshot` check, and the plugin stops with `block N is <id> in nodeos but <id> in committed history`. The snapshot belongs to another chain or fork; take one from this chain.
 - coreindex in trace ingestion exits when the trace files start above H+1, with `trace files in <trace dir> start at block S+1, above block H+1 where trace ingestion resumes`. The trace nodeos started from a snapshot above H. Start it again on an empty data directory from a snapshot at or below H.
 - coreindex in trace ingestion exits with `trace files in <trace dir> use stride 10000, but coreindex reads stride 500` when its `--stride` differs from the trace nodeos's `trace-slice-stride`. The trace preflight's `trace input` check names the same stride. Set `--stride` to match.
+- coreindex in trace ingestion exits with `trace block H+1 in <trace dir> follows block ID <id>, and core storage holds <id> at block H` when the trace files come from another chain or branch, including trace files replaced after the preflight passed. Nothing is appended. Start the trace nodeos again on an empty data directory from a snapshot of this chain at or below H.
 - While the trace files end below H+1, coreindex in trace ingestion waits and logs `Sync stalled at block H+1` every 30 seconds. Let the trace nodeos run past H, or point `trace-dir` at the right directory.
 - A second writer on the same store, such as coreindex in trace ingestion while nodeos with the plugin runs, fails to take the writer lock and changes nothing.
 - A service started with a socket path that a running service listens on exits with `socket <path>: another process is listening on this socket` and leaves that socket in place. Stop the running service first, or give the new one other socket paths.

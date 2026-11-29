@@ -68,11 +68,16 @@ type Options struct {
 	ChainID   [32]byte // all zero when not configured
 	HeadID    func(block []byte) ([32]byte, error)
 
-	Snapshot     *SnapshotInfo // direct ingestion's starting snapshot, nil when none was given
-	TraceCovers  func(block uint32) (bool, error)
+	Snapshot     *SnapshotInfo                                // direct ingestion's starting snapshot, nil when none was given
+	TraceBlock   func(block uint32) (TraceBlock, bool, error) // false when the trace files do not hold the block
 	TraceLayout  func() (TraceLayout, error)
 	Attempts     int
 	RetryBackoff time.Duration
+}
+
+type TraceBlock struct {
+	ID       [32]byte
+	Previous [32]byte
 }
 
 type TraceLayout struct {
@@ -402,21 +407,50 @@ func checkSnapshot(r *Report, o Options) {
 }
 
 func checkTrace(r *Report, o Options) {
-	if r.Boundary == nil || o.TraceCovers == nil {
+	if r.Boundary == nil || o.TraceBlock == nil {
 		return
 	}
-	next := r.Boundary.Head + 1
-	if r.Boundary.Head == 0 {
+	head := r.Boundary.Head
+	next := head + 1
+	if head == 0 {
 		next = 2
 	}
-	ok, err := o.TraceCovers(next)
+	b, ok, err := o.TraceBlock(next)
 	switch {
 	case err != nil:
 		r.add("trace input", Unknown, "cannot read trace files for block %d: %v", next, err)
+		return
 	case !ok:
 		r.add("trace input", Fail, "trace files do not hold block %d, where trace ingestion resumes%s", next, traceLayoutDetail(o, next))
+		return
+	}
+	r.add("trace input", Pass, "trace files hold block %d, where trace ingestion resumes", next)
+	if head > 0 {
+		checkTraceIdentity(r, o, head, b)
+	}
+}
+
+// checkTraceIdentity requires the trace block after the retained head to name the stored head as its parent.
+func checkTraceIdentity(r *Report, o Options, head uint32, next TraceBlock) {
+	id, err := hex.DecodeString(r.Boundary.HeadID)
+	if err != nil || len(id) != 32 {
+		r.add("trace identity", Unknown, "core storage gives no ID for block %d; continuity of the trace files is unchecked", head)
+		return
+	}
+	var stored [32]byte
+	copy(stored[:], id)
+	if next.Previous != stored {
+		r.add("trace identity", Fail, "trace block %d follows block ID %x, and core storage holds %x at block %d; the trace files are from another chain or branch", head+1, next.Previous, stored, head)
+		return
+	}
+	overlap, ok, err := o.TraceBlock(head)
+	switch {
+	case err != nil:
+		r.add("trace identity", Unknown, "trace block %d follows block %d in core storage, and trace block %d cannot be read: %v", head+1, head, head, err)
+	case ok && overlap.ID != stored:
+		r.add("trace identity", Fail, "trace block %d has ID %x, and core storage holds %x; the trace files disagree with core storage at the overlap", head, overlap.ID, stored)
 	default:
-		r.add("trace input", Pass, "trace files hold block %d, where trace ingestion resumes", next)
+		r.add("trace identity", Pass, "trace block %d follows block %d (%x) in core storage", head+1, head, stored)
 	}
 }
 

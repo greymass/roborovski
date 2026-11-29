@@ -30,6 +30,16 @@ func blob(n uint32) []byte {
 	return b
 }
 
+// linked serves trace blocks first and up, each naming blockID(n-1) as its parent.
+func linked(first uint32) func(uint32) (TraceBlock, bool, error) {
+	return func(n uint32) (TraceBlock, bool, error) {
+		if n < first {
+			return TraceBlock{}, false, nil
+		}
+		return TraceBlock{ID: blockID(n), Previous: blockID(n - 1)}, true, nil
+	}
+}
+
 func headID(b []byte) ([32]byte, error) {
 	var id [32]byte
 	if len(b) < 40 {
@@ -177,11 +187,11 @@ func TestPreflightBlockers(t *testing.T) {
 
 	o := direct(core, abi, nil)
 	o.Target, o.SliceSpan = TargetTrace, 100
-	o.TraceCovers = func(n uint32) (bool, error) { return n == 251, nil }
+	o.TraceBlock = linked(251)
 	expect(t, Run(o), ResultReady, "trace input", Pass)
-	o.TraceCovers = func(uint32) (bool, error) { return false, nil }
+	o.TraceBlock = func(uint32) (TraceBlock, bool, error) { return TraceBlock{}, false, nil }
 	expect(t, Run(o), ResultBlocked, "trace input", Fail)
-	o.TraceCovers = nil
+	o.TraceBlock = nil
 
 	o.ChainID = blockID(7)
 	expect(t, Run(o), ResultBlocked, "chain", Fail)
@@ -259,25 +269,28 @@ func TestPreflightRetriesWhileTheManifestMoves(t *testing.T) {
 	o := direct(core, abi, nil)
 	o.Target, o.SliceSpan, o.Attempts, o.RetryBackoff = TargetTrace, 100, 3, 1
 	moves := 0
-	bump := func(uint32) (bool, error) {
+	bump := func(n uint32) (TraceBlock, bool, error) {
+		if n == 250 {
+			return linked(2)(n)
+		}
 		m, _ := coremanifest.ReadManifest(core)
 		m.Epoch++
 		coremanifest.WriteManifest(core, m)
 		moves++
-		return true, nil
+		return linked(2)(n)
 	}
 
-	o.TraceCovers = bump
+	o.TraceBlock = bump
 	r := Run(o)
 	if r.Result != ResultInconclusive || r.Attempts != 3 || moves != 3 {
 		t.Fatalf("result %s after %d attempts and %d moves", r.Result, r.Attempts, moves)
 	}
 
-	o.TraceCovers = func(n uint32) (bool, error) {
+	o.TraceBlock = func(n uint32) (TraceBlock, bool, error) {
 		if moves < 4 {
 			return bump(n)
 		}
-		return true, nil
+		return linked(2)(n)
 	}
 	r = Run(o)
 	if r.Result != ResultReady || r.Attempts != 2 {
@@ -289,7 +302,7 @@ func TestPreflightTraceNamesLayout(t *testing.T) {
 	core, abi := store(t, 100, 2, 250)
 	o := direct(core, abi, nil)
 	o.Target, o.SliceSpan = TargetTrace, 100
-	o.TraceCovers = func(uint32) (bool, error) { return false, nil }
+	o.TraceBlock = func(uint32) (TraceBlock, bool, error) { return TraceBlock{}, false, nil }
 
 	o.TraceLayout = func() (TraceLayout, error) {
 		return TraceLayout{Dir: "/traces", Stride: 500, Strides: []uint32{10000}}, nil
@@ -308,4 +321,41 @@ func TestPreflightTraceNamesLayout(t *testing.T) {
 	if d := check(t, r, "trace input").Detail; !strings.Contains(d, "start at block 400") || strings.Contains(d, "stride") {
 		t.Fatalf("detail %q, want the lowest block and no stride note", d)
 	}
+}
+
+func TestPreflightTraceIdentity(t *testing.T) {
+	core, abi := store(t, 100, 2, 250)
+	o := direct(core, abi, nil)
+	o.Target, o.SliceSpan = TargetTrace, 100
+
+	o.TraceBlock = linked(251)
+	expect(t, Run(o), ResultReady, "trace identity", Pass)
+	o.TraceBlock = linked(2)
+	expect(t, Run(o), ResultReady, "trace identity", Pass)
+
+	other := func(n uint32) (TraceBlock, bool, error) {
+		return TraceBlock{ID: sha256.Sum256([]byte(fmt.Sprintf("other-%d", n))), Previous: sha256.Sum256([]byte(fmt.Sprintf("other-%d", n-1)))}, true, nil
+	}
+	o.TraceBlock = other
+	r := Run(o)
+	expect(t, r, ResultBlocked, "trace identity", Fail)
+	if d := check(t, r, "trace identity").Detail; !strings.Contains(d, "trace block 251") || !strings.Contains(d, fmt.Sprintf("%x", blockID(250))) {
+		t.Fatalf("detail %q does not name the resume block and the stored ID", d)
+	}
+
+	o.TraceBlock = func(n uint32) (TraceBlock, bool, error) {
+		if n == 250 {
+			return other(n)
+		}
+		return linked(2)(n)
+	}
+	expect(t, Run(o), ResultBlocked, "trace identity", Fail)
+
+	o.TraceBlock = func(n uint32) (TraceBlock, bool, error) {
+		if n == 250 {
+			return TraceBlock{}, false, errors.New("torn entry")
+		}
+		return linked(2)(n)
+	}
+	expect(t, Run(o), ResultReady, "trace identity", Unknown)
 }

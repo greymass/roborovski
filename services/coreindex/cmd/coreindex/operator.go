@@ -112,16 +112,7 @@ func runPreflight(cfg *Config, traceConfig *tracereader.Config) {
 		if cfg.SnapshotInfo != "" {
 			logger.Fatal("--snapshot-info applies to --preflight-target direct")
 		}
-		o.TraceCovers = func(block uint32) (bool, error) {
-			blocks, err := tracereader.GetRawBlocksWithMetadata(block, 1, traceConfig)
-			if errors.Is(err, tracereader.ErrNotFound) {
-				return false, nil
-			}
-			if err != nil {
-				return false, err
-			}
-			return len(blocks) > 0 && blocks[0].BlockNum == block, nil
-		}
+		o.TraceBlock = traceBlockReader(traceConfig)
 		o.TraceLayout = func() (preflight.TraceLayout, error) {
 			l, err := tracereader.ReadLayout(traceConfig)
 			return preflight.TraceLayout{Dir: traceConfig.Dir, Stride: traceConfig.Stride, Strides: l.Strides, Lowest: l.Lowest}, err
@@ -140,6 +131,19 @@ func runPreflight(cfg *Config, traceConfig *tracereader.Config) {
 		os.Exit(exitBlocked)
 	case preflight.ResultInconclusive:
 		os.Exit(exitInconclusive)
+	}
+}
+
+func traceBlockReader(traceConfig *tracereader.Config) func(uint32) (preflight.TraceBlock, bool, error) {
+	return func(block uint32) (preflight.TraceBlock, bool, error) {
+		b, err := tracereader.GetBlockIdentity(block, traceConfig)
+		if errors.Is(err, tracereader.ErrNotFound) {
+			return preflight.TraceBlock{}, false, nil
+		}
+		if err != nil {
+			return preflight.TraceBlock{}, false, err
+		}
+		return preflight.TraceBlock{ID: b.ID, Previous: b.Previous}, true, nil
 	}
 }
 

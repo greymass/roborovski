@@ -52,6 +52,7 @@ The report names the `boundary` it inspected (the published `head`, `head_id`, `
 | `snapshot` | Direct ingestion: the snapshot is at or below the head, and its block ID matches the block core storage holds at that height. nodeos then verifies the blocks between the snapshot and the head, skips them, and appends from the next block. |
 | `block source` | Direct ingestion: reported as unestablished, because nodeos needs the blocks between the snapshot and the head from its blocks log or its peers and the preflight cannot see either. |
 | `trace input` | Trace ingestion: the trace directory holds the block after the head. |
+| `trace identity` | Trace ingestion: the trace block after the head names the head's block ID as its parent, and a trace block at the head height, when the trace files hold one, has the head's block ID. |
 
 A store written before the release has no manifest yet. Its report sets `boundary.adoption` and inspects the head that a release writer would adopt at its first start. The `manifest` check fails with the writer's own reason when the writer would refuse to adopt the store, as described in [Recover](recover.md).
 

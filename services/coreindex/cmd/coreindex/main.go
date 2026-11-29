@@ -146,6 +146,8 @@ type processedStride struct {
 	abis           []abiEntry
 	incompleteFrom uint32
 	readErr        error
+	first          tracereader.BlockIdentity // header of blocks[0]
+	firstErr       error
 }
 
 type abiEntry struct {
@@ -589,7 +591,8 @@ func isSliceError(err error) bool {
 }
 
 // Sync blocks from trace files into append-only store
-func syncFromTraceFiles(config *server.Config, traceConfig *tracereader.Config, workercount uint32, prefetchercount uint32, store appendlog.StoreInterface, abiWriter *abicache.Writer, commit func() error, start uint32, end uint32, exit *bool, exitChan <-chan struct{}, broadcast BroadcastFunc, logInterval time.Duration) error {
+// parent is the stored ID that block start must follow; nil when the store holds no block start-1.
+func syncFromTraceFiles(config *server.Config, traceConfig *tracereader.Config, workercount uint32, prefetchercount uint32, store appendlog.StoreInterface, abiWriter *abicache.Writer, commit func() error, start uint32, end uint32, parent *[32]byte, exit *bool, exitChan <-chan struct{}, broadcast BroadcastFunc, logInterval time.Duration) error {
 	stride := uint32(traceConfig.Stride)
 
 	// Calculate stride range
@@ -736,6 +739,11 @@ func syncFromTraceFiles(config *server.Config, traceConfig *tracereader.Config, 
 
 	// writeStrideBlocks writes all blocks from a stride in order
 	writeStrideBlocks := func(ps *processedStride) error {
+		if parent != nil && len(ps.blocks) > 0 && ps.blocks[0].BlockNum == start {
+			if err := checkTraceParent(traceConfig.Dir, ps, *parent); err != nil {
+				return err
+			}
+		}
 		for _, entry := range ps.blocks {
 			if *exit {
 				break
@@ -1187,6 +1195,7 @@ func gophers(config *server.Config, traceConfig *tracereader.Config, strideChan 
 
 				rawBlocks := prefetched.rawBlocks
 				strideStart := prefetched.strideStart
+				first, firstErr := firstTraceIdentity(rawBlocks)
 				strideEnd := prefetched.strideEnd
 
 				// Check for incomplete stride (missing blocks at end)
@@ -1346,6 +1355,8 @@ func gophers(config *server.Config, traceConfig *tracereader.Config, strideChan 
 						blocks:         strideBlocks,
 						abis:           strideABIs,
 						incompleteFrom: incompleteFrom,
+						first:          first,
+						firstErr:       firstErr,
 					}:
 						atomic.AddInt64(&totalChanSendNs, time.Since(t2).Nanoseconds())
 					case <-exitChan:
@@ -2582,11 +2593,17 @@ func main() {
 			if streamServer != nil {
 				broadcastFn = streamServer.Broadcast
 			}
-			syncErr := syncFromTraceFiles(serverConfig, traceConfig, uint32(cfg.Workers), uint32(cfg.Prefetchers), store, abiWriter, commit, myLIB+1, syncTarget, &exit, ctx.Done(), broadcastFn, cfg.GetLogInterval())
+			parent, err := storedParent(store, myLIB+1)
+			if err != nil {
+				logger.Fatal("%v", err)
+			}
+			syncErr := syncFromTraceFiles(serverConfig, traceConfig, uint32(cfg.Workers), uint32(cfg.Prefetchers), store, abiWriter, commit, myLIB+1, syncTarget, parent, &exit, ctx.Done(), broadcastFn, cfg.GetLogInterval())
 
 			switch e := syncErr.(type) {
 			case nil:
 				stalls.reset()
+			case *traceIdentityError:
+				logger.Fatal("%v", e)
 			case *transientReadError:
 				if e.block != stalls.block {
 					if err := traceStartError(traceConfig, e.block); err != nil {
