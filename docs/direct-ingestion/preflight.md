@@ -43,7 +43,7 @@ The report names the `boundary` it inspected (the published `head`, `head_id`, `
 |-------|---------------------|
 | `paths` | Core storage and the ABI cache exist and are separate directories. |
 | `geometry` | Slices are 10,000 blocks, as direct ingestion requires. |
-| `binding` | Core storage and the ABI cache belong to the same store. |
+| `binding` | Core storage and the ABI cache belong to the same store. A pair that a writer stopped writing between its two files passes, and the next writer completes it. |
 | `manifest` | The manifest is readable and its checksum holds. |
 | `head` | The head record matches the manifest's block number and block ID. |
 | `abi cache` | The ABI cache holds at least what the manifest commits. |

@@ -149,6 +149,45 @@ func CheckPair(core, abi *Binding) error {
 	return nil
 }
 
+// ResolvePair finishes a paired binding write that stopped after its first file; rewrite reports that a root on disk differs.
+func ResolvePair(core, abi *Binding, haveManifest bool) (c, a *Binding, rewrite bool, err error) {
+	switch {
+	case core == nil && abi == nil:
+		if haveManifest {
+			return nil, nil, false, fmt.Errorf("%w: a manifest exists but the storage roots have no binding", ErrBindingMismatch)
+		}
+		return nil, nil, false, nil
+	case core == nil:
+		return nil, nil, false, fmt.Errorf("%w: the ABI root is bound to store %s/%s but the core root has no binding; they belong to different stores",
+			ErrBindingMismatch, FormatUUID(abi.CoreUUID), FormatUUID(abi.ABIUUID))
+	case abi == nil:
+		if haveManifest {
+			return nil, nil, false, fmt.Errorf("%w: the core root holds a manifest but the ABI root has no binding; restore the ABI cache that belongs to store %s/%s",
+				ErrBindingMismatch, FormatUUID(core.CoreUUID), FormatUUID(core.ABIUUID))
+		}
+		if core.Role != RoleCore {
+			return nil, nil, false, fmt.Errorf("%w: core root holds a %s binding", ErrBindingMismatch, core.Role)
+		}
+		pair := *core
+		pair.Role = RoleABI
+		return core, &pair, true, nil
+	}
+	c, a = new(Binding), new(Binding)
+	*c, *a = *core, *abi
+	if c.ChainKnown() != a.ChainKnown() {
+		if c.ChainKnown() {
+			a.ChainID = c.ChainID
+		} else {
+			c.ChainID = a.ChainID
+		}
+		rewrite = true
+	}
+	if err := CheckPair(c, a); err != nil {
+		return nil, nil, false, err
+	}
+	return c, a, rewrite, nil
+}
+
 // CheckManifest verifies that a manifest belongs to the bound store.
 func CheckManifest(core *Binding, m *Manifest) error {
 	if m.CoreUUID != core.CoreUUID || m.ABIUUID != core.ABIUUID {

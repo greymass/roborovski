@@ -29,6 +29,8 @@ const (
 	StepCoreSynced
 	StepManifestWritten
 	StepPublishedWritten
+	StepCoreBindingWritten
+	StepChainIDCoreWritten
 )
 
 type Config struct {
@@ -49,6 +51,8 @@ type Publisher struct {
 	abi      *coremanifest.Binding
 	manifest *coremanifest.Manifest
 	adopt    bool
+
+	rewriteBindings bool
 
 	FaultHook func(Step) error
 }
@@ -110,34 +114,32 @@ func (p *Publisher) load() error {
 	}
 	removeStrayTemps(filepath.Join(p.cfg.CoreRoot, coremanifest.ControlDirName))
 
-	core, coreErr := coremanifest.ReadBinding(p.cfg.CoreRoot)
-	abi, abiErr := coremanifest.ReadBinding(p.cfg.ABIRoot)
-	for _, e := range []error{coreErr, abiErr} {
-		if e != nil && !errors.Is(e, coremanifest.ErrNoBinding) {
-			return e
-		}
+	core, err := readBinding(p.cfg.CoreRoot)
+	if err != nil {
+		return err
+	}
+	abi, err := readBinding(p.cfg.ABIRoot)
+	if err != nil {
+		return err
 	}
 	m, err := coremanifest.ReadManifest(p.cfg.CoreRoot)
 	if err != nil && !errors.Is(err, coremanifest.ErrNoManifest) {
 		return err
 	}
-	haveBindings := coreErr == nil && abiErr == nil
-	if (coreErr == nil) != (abiErr == nil) {
-		return fmt.Errorf("only one of the core (%v) and ABI (%v) roots has a binding; they belong to different stores", coreErr, abiErr)
-	}
-	if m != nil && !haveBindings {
-		return errors.New("a manifest exists but the storage roots have no binding")
+	core, abi, rewrite, err := coremanifest.ResolvePair(core, abi, m != nil)
+	if err != nil {
+		return err
 	}
 
-	if haveBindings {
-		if err := coremanifest.CheckPair(core, abi); err != nil {
-			return err
-		}
+	if core != nil {
 		if core.SliceSpan != p.cfg.SliceSpan {
 			return fmt.Errorf("store is bound to %d-block slices, configured span is %d", core.SliceSpan, p.cfg.SliceSpan)
 		}
 		if p.cfg.ChainID != ([32]byte{}) && core.ChainKnown() && core.ChainID != p.cfg.ChainID {
 			return fmt.Errorf("%w: store is bound to chain %x, configured chain is %x", coremanifest.ErrBindingMismatch, core.ChainID, p.cfg.ChainID)
+		}
+		if p.cfg.ChainID != ([32]byte{}) && !core.ChainKnown() {
+			core.ChainID, abi.ChainID, rewrite = p.cfg.ChainID, p.cfg.ChainID, true
 		}
 	} else {
 		coreUUID, err := coremanifest.NewUUID()
@@ -158,8 +160,19 @@ func (p *Publisher) load() error {
 			return err
 		}
 	}
-	p.core, p.abi, p.manifest, p.adopt = core, abi, m, m == nil
+	p.core, p.abi, p.manifest, p.adopt, p.rewriteBindings = core, abi, m, m == nil, rewrite
 	return nil
+}
+
+func readBinding(root string) (*coremanifest.Binding, error) {
+	b, err := coremanifest.ReadBinding(root)
+	if errors.Is(err, coremanifest.ErrNoBinding) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", coremanifest.BindingPath(root), err)
+	}
+	return b, nil
 }
 
 // Prepare adopts a store that has no manifest, and otherwise truncates both roots to the manifest, then publishes the manifest to readers.
@@ -214,7 +227,7 @@ func (p *Publisher) prepare() error {
 	if cut {
 		logger.Printf("store", "Recovered ABI cache to %d committed entries", m.ABIIndexLen)
 	}
-	if p.cfg.ChainID != ([32]byte{}) && !p.core.ChainKnown() {
+	if p.rewriteBindings {
 		return p.recordChainID()
 	}
 	return nil
@@ -263,16 +276,13 @@ func (p *Publisher) adoptStore() error {
 	if _, err := abicache.TruncateTo(p.cfg.ABIRoot, abiEnd, abiLen); err != nil {
 		return fmt.Errorf("adopt existing ABI cache: %w", err)
 	}
-	if err := coremanifest.WriteBinding(p.cfg.CoreRoot, p.core); err != nil {
-		return err
-	}
-	if err := coremanifest.WriteBinding(p.cfg.ABIRoot, p.abi); err != nil {
+	if err := p.writeBindings(StepCoreBindingWritten); err != nil {
 		return err
 	}
 	if err := coremanifest.WriteManifest(p.cfg.CoreRoot, m); err != nil {
 		return err
 	}
-	p.manifest, p.adopt = m, false
+	p.manifest, p.adopt, p.rewriteBindings = m, false, false
 	if a.Head > 0 {
 		logger.Printf("store", "Adopted existing store at block %d (store %s)", a.Head, coremanifest.FormatUUID(p.core.CoreUUID))
 	} else {
@@ -282,16 +292,23 @@ func (p *Publisher) adoptStore() error {
 }
 
 func (p *Publisher) recordChainID() error {
-	p.core.ChainID = p.cfg.ChainID
-	p.abi.ChainID = p.cfg.ChainID
+	if err := p.writeBindings(StepChainIDCoreWritten); err != nil {
+		return err
+	}
+	p.rewriteBindings = false
+	logger.Printf("store", "Recorded chain ID %x in the store binding", p.core.ChainID)
+	return nil
+}
+
+// writeBindings writes the core root first; ResolvePair finishes the pair after an interruption between the two.
+func (p *Publisher) writeBindings(between Step) error {
 	if err := coremanifest.WriteBinding(p.cfg.CoreRoot, p.core); err != nil {
 		return err
 	}
-	if err := coremanifest.WriteBinding(p.cfg.ABIRoot, p.abi); err != nil {
+	if err := p.fault(between); err != nil {
 		return err
 	}
-	logger.Printf("store", "Recorded chain ID %x in the store binding", p.cfg.ChainID)
-	return nil
+	return coremanifest.WriteBinding(p.cfg.ABIRoot, p.abi)
 }
 
 func (p *Publisher) fault(s Step) error {

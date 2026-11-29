@@ -163,14 +163,10 @@ func inspect(o Options) *Report {
 	}
 	checkGeometry(r, o)
 
-	core, ok := checkBindings(r, o)
 	m, err := coremanifest.ReadManifest(o.CoreRoot)
+	core, ok := checkBindings(r, o, err == nil)
 	switch {
 	case errors.Is(err, coremanifest.ErrNoManifest):
-		if core != nil {
-			r.add("manifest", Fail, "the roots are bound but control/manifest is missing")
-			return r
-		}
 		a, _, _, err := publish.AdoptionBoundary(o.CoreRoot, o.ABIRoot, o.SliceSpan)
 		if err != nil {
 			r.add("manifest", Fail, "no manifest, and the store cannot be adopted: %v", err)
@@ -259,29 +255,33 @@ func checkGeometry(r *Report, o Options) {
 	r.add("geometry", Pass, "%d slice directories of %d blocks", x.Count, o.SliceSpan)
 }
 
-func checkBindings(r *Report, o Options) (*coremanifest.Binding, bool) {
-	core, coreErr := coremanifest.ReadBinding(o.CoreRoot)
-	abi, abiErr := coremanifest.ReadBinding(o.ABIRoot)
+func checkBindings(r *Report, o Options, haveManifest bool) (*coremanifest.Binding, bool) {
+	var found [2]*coremanifest.Binding
+	for i, root := range []string{o.CoreRoot, o.ABIRoot} {
+		b, err := coremanifest.ReadBinding(root)
+		if err != nil && !errors.Is(err, coremanifest.ErrNoBinding) {
+			r.add("binding", Fail, "%s: %v", coremanifest.BindingPath(root), err)
+			return nil, false
+		}
+		found[i] = b
+	}
+	core, _, rewrite, err := coremanifest.ResolvePair(found[0], found[1], haveManifest)
 	switch {
-	case errors.Is(coreErr, coremanifest.ErrNoBinding) && errors.Is(abiErr, coremanifest.ErrNoBinding):
+	case err != nil:
+		r.add("binding", Fail, "%v", err)
+		return nil, false
+	case core == nil:
 		r.add("binding", Pass, "neither root is bound; the writer binds both when it adopts the store")
 		return nil, false
-	case coreErr != nil:
-		r.add("binding", Fail, "core root: %v", coreErr)
-		return nil, false
-	case abiErr != nil:
-		r.add("binding", Fail, "ABI root: %v", abiErr)
-		return core, false
-	}
-	if err := coremanifest.CheckPair(core, abi); err != nil {
-		r.add("binding", Fail, "%v", err)
-		return core, false
-	}
-	if core.SliceSpan != o.SliceSpan {
+	case core.SliceSpan != o.SliceSpan:
 		r.add("binding", Fail, "store is bound to %d-block slices, configured span is %d", core.SliceSpan, o.SliceSpan)
 		return core, false
 	}
-	r.add("binding", Pass, "store %s, ABI %s", coremanifest.FormatUUID(core.CoreUUID), coremanifest.FormatUUID(core.ABIUUID))
+	detail := ""
+	if rewrite {
+		detail = "; an earlier writer stopped between the two binding files and the next writer completes them"
+	}
+	r.add("binding", Pass, "store %s, ABI %s%s", coremanifest.FormatUUID(core.CoreUUID), coremanifest.FormatUUID(core.ABIUUID), detail)
 	return core, true
 }
 

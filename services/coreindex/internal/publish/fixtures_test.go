@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -331,6 +332,57 @@ func TestWriteRecoveryFixtures(t *testing.T) {
 		t.Fatal(err)
 	}
 	emit(t, "restart-head-id-mismatch", other)
+
+	halfBound := preProtocolStore(t, 9990, 9996, 9999)
+	interrupt(t, halfBound, [32]byte{}, StepCoreBindingWritten)
+	emit(t, "adopt-after-core-binding", halfBound)
+
+	unpublished := crashedStore(t, 9990, 9995, 9999)
+	for _, p := range []string{coremanifest.ManifestPath(unpublished), coremanifest.PublishedPath(unpublished)} {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emit(t, "adopt-bound-without-manifest", unpublished)
+
+	chain := crashedStore(t, 9990, 9999, 9999)
+	interrupt(t, chain, [32]byte{0xc4, 0x1a}, StepChainIDCoreWritten)
+	emit(t, "restart-after-core-chain-id", chain)
+
+	foreign := preProtocolStore(t, 9990, 9999, 9999)
+	coreUUID, _ := coremanifest.NewUUID()
+	abiUUID, _ := coremanifest.NewUUID()
+	if err := coremanifest.WriteBinding(filepath.Join(foreign, "abis"), &coremanifest.Binding{Role: coremanifest.RoleABI, CoreUUID: coreUUID, ABIUUID: abiUUID, SliceSpan: fixtureSpan}); err != nil {
+		t.Fatal(err)
+	}
+	emit(t, "refuse-abi-binding-only", foreign)
+
+	split := crashedStore(t, 9990, 9999, 9999)
+	for i, root := range []string{split, filepath.Join(split, "abis")} {
+		b, err := coremanifest.ReadBinding(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.ChainID = [32]byte{byte(i + 1)}
+		if err := coremanifest.WriteBinding(root, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emit(t, "refuse-different-chain-ids", split)
+}
+
+// interrupt starts a writer on the store and stops it at step, as a kill between the two binding files would.
+func interrupt(t *testing.T, core string, chain [32]byte, step Step) {
+	t.Helper()
+	p, err := Open(Config{CoreRoot: core, ABIRoot: filepath.Join(core, "abis"), SliceSpan: fixtureSpan, HeadID: headID, ChainID: chain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.FaultHook = killAt(step)
+	if err := p.Prepare(); !errors.Is(err, errKilled) {
+		t.Fatalf("prepare returned %v, want the injected kill at step %d", err, step)
+	}
+	p.ReleaseLocks()
 }
 
 // preProtocolStore is a crashed store with its manifest, published view and bindings removed, as trace ingestion left stores before the protocol.

@@ -245,6 +245,12 @@ func TestPreflightStoreStates(t *testing.T) {
 	}
 
 	coremanifest.WriteBinding(core, &coremanifest.Binding{Role: coremanifest.RoleCore, SliceSpan: 100})
+	r = Run(o)
+	expect(t, r, ResultReady, "binding", Pass)
+	expect(t, r, ResultReady, "manifest", Pass)
+
+	os.Remove(coremanifest.BindingPath(core))
+	coremanifest.WriteBinding(abi, &coremanifest.Binding{Role: coremanifest.RoleABI, SliceSpan: 100})
 	expect(t, Run(o), ResultBlocked, "binding", Fail)
 }
 

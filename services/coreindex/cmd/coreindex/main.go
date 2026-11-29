@@ -2069,6 +2069,7 @@ func main() {
 		logger.Fatal("Cannot take ownership of storage: %v", err)
 	}
 	defer publisher.Close()
+	armBindingFaults(publisher)
 	if err := publisher.Prepare(); err != nil {
 		logger.Fatal("Storage is not at a committed boundary: %v", err)
 	}

@@ -393,6 +393,170 @@ func TestBindingChecks(t *testing.T) {
 	}
 }
 
+func killAt(step Step) func(Step) error {
+	return func(s Step) error {
+		if s == step {
+			return errKilled
+		}
+		return nil
+	}
+}
+
+func bindings(t *testing.T, core, abi string) (*coremanifest.Binding, *coremanifest.Binding) {
+	t.Helper()
+	cb, err := coremanifest.ReadBinding(core)
+	if err != nil {
+		t.Fatalf("core binding: %v", err)
+	}
+	ab, err := coremanifest.ReadBinding(abi)
+	if err != nil {
+		t.Fatalf("ABI binding: %v", err)
+	}
+	if err := coremanifest.CheckPair(cb, ab); err != nil {
+		t.Fatal(err)
+	}
+	return cb, ab
+}
+
+func TestInterruptedInitialBindingFinishes(t *testing.T) {
+	for _, chain := range [][32]byte{{}, {7}} {
+		core, abi := roots(t)
+		legacyStore(t, core, abi, 250)
+		p, err := Open(Config{CoreRoot: core, ABIRoot: abi, SliceSpan: span, HeadID: headID, ChainID: chain})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.FaultHook = killAt(StepCoreBindingWritten)
+		if err := p.Prepare(); !errors.Is(err, errKilled) {
+			t.Fatalf("prepare returned %v, want the injected kill", err)
+		}
+		p.ReleaseLocks()
+		first, err := coremanifest.ReadBinding(core)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := coremanifest.ReadBinding(abi); !errors.Is(err, coremanifest.ErrNoBinding) {
+			t.Fatalf("ABI binding after the kill: %v", err)
+		}
+		if _, err := coremanifest.ReadManifest(core); !errors.Is(err, coremanifest.ErrNoManifest) {
+			t.Fatalf("manifest after the kill: %v", err)
+		}
+
+		e := open(t, core, abi)
+		e.checkBlocks(t, 250)
+		cb, _ := bindings(t, core, abi)
+		if cb.CoreUUID != first.CoreUUID || cb.ABIUUID != first.ABIUUID || cb.ChainID != chain {
+			t.Fatalf("finished binding %+v, interrupted one was %+v", cb, first)
+		}
+		e.write(t, 251, 300)
+		e.commit(t)
+		e.close(t)
+		compareFiles(t, storeFiles(t, core), reference(t, 300))
+	}
+}
+
+func TestInterruptedChainIDRecordFinishes(t *testing.T) {
+	chain := [32]byte{9}
+	for _, finish := range []struct {
+		name  string
+		chain [32]byte
+	}{{"operator recovery", [32]byte{}}, {"restart", chain}} {
+		t.Run(finish.name, func(t *testing.T) {
+			core, abi := roots(t)
+			e := open(t, core, abi)
+			e.write(t, 2, 90)
+			e.commit(t)
+			e.close(t)
+			want := storeFiles(t, core)
+
+			p, err := Open(Config{CoreRoot: core, ABIRoot: abi, SliceSpan: span, HeadID: headID, ChainID: chain})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.FaultHook = killAt(StepChainIDCoreWritten)
+			if err := p.Prepare(); !errors.Is(err, errKilled) {
+				t.Fatalf("prepare returned %v, want the injected kill", err)
+			}
+			p.ReleaseLocks()
+			if b, _ := coremanifest.ReadBinding(abi); b.ChainKnown() {
+				t.Fatal("ABI binding recorded the chain before the kill")
+			}
+
+			m, adopted, err := Recover(Config{CoreRoot: core, ABIRoot: abi, SliceSpan: span, HeadID: headID, ChainID: finish.chain})
+			if err != nil || adopted || m.Head != 90 {
+				t.Fatalf("recover: head %d adopted %v: %v", m.Head, adopted, err)
+			}
+			if cb, ab := bindings(t, core, abi); cb.ChainID != chain || ab.ChainID != chain {
+				t.Fatalf("chain IDs core %x ABI %x, want %x", cb.ChainID, ab.ChainID, chain)
+			}
+			compareFiles(t, storeFiles(t, core), want)
+		})
+	}
+}
+
+func TestUnrelatedBindingsStayRefused(t *testing.T) {
+	bound := func(t *testing.T) (string, string) {
+		core, abi := roots(t)
+		e := open(t, core, abi)
+		e.write(t, 2, 90)
+		e.commit(t)
+		e.close(t)
+		return core, abi
+	}
+	cases := []struct {
+		name  string
+		setup func(t *testing.T) (string, string)
+	}{
+		{"ABI root bound beside an unbound core root", func(t *testing.T) (string, string) {
+			core, abi := roots(t)
+			legacyStore(t, core, abi, 90)
+			_, otherABI := bound(t)
+			return core, otherABI
+		}},
+		{"manifest with one binding", func(t *testing.T) (string, string) {
+			core, abi := bound(t)
+			os.Remove(coremanifest.BindingPath(abi))
+			return core, abi
+		}},
+		{"two different chain IDs", func(t *testing.T) (string, string) {
+			core, abi := bound(t)
+			for i, root := range []string{core, abi} {
+				b, _ := coremanifest.ReadBinding(root)
+				b.ChainID = [32]byte{byte(i + 1)}
+				coremanifest.WriteBinding(root, b)
+			}
+			return core, abi
+		}},
+		{"chain ID in one root of another store", func(t *testing.T) (string, string) {
+			core, _ := bound(t)
+			_, abi := bound(t)
+			b, _ := coremanifest.ReadBinding(core)
+			b.ChainID = [32]byte{3}
+			coremanifest.WriteBinding(core, b)
+			return core, abi
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			core, abi := c.setup(t)
+			identity := func() map[string][]byte {
+				out := map[string][]byte{}
+				for _, path := range []string{coremanifest.BindingPath(core), coremanifest.BindingPath(abi), coremanifest.ManifestPath(core)} {
+					out[path], _ = os.ReadFile(path)
+				}
+				return out
+			}
+			before, abiBefore, idBefore := storeFiles(t, core), storeFiles(t, abi), identity()
+			if _, _, err := Recover(Config{CoreRoot: core, ABIRoot: abi, SliceSpan: span, HeadID: headID}); !errors.Is(err, coremanifest.ErrBindingMismatch) {
+				t.Fatalf("recover returned %v, want a binding mismatch", err)
+			}
+			compareFiles(t, storeFiles(t, core), before)
+			compareFiles(t, storeFiles(t, abi), abiBefore)
+			compareFiles(t, identity(), idBefore)
+		})
+	}
+}
+
 // legacyStore writes a store the way coreindex did before the publication protocol.
 func legacyStore(t *testing.T, core, abi string, to uint32) {
 	t.Helper()
