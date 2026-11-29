@@ -63,10 +63,9 @@ type Config struct {
 	Recover         bool   `help:"Take both writer locks, truncate core storage and the ABI cache to the manifest, then exit"`
 	ResetAfterBlock int    `name:"reset-after-block" default:"-1" help:"Remove every slice above block N, the last block of a slice, under a new manifest epoch, then exit"`
 
-	ChainID           string `name:"chain-id" help:"Chain ID (64 hex characters) recorded in the store binding and checked on every start"`
-	ABIPath           string `name:"abi-source" alias:"abi-path" help:"Path to ABI cache (default: {index-storage}/abis/)"`
-	RebuildABIs       bool   `name:"rebuild-abis" help:"Scan slices for eosio::setabi actions and rebuild the ABI cache, then exit"`
-	ActionIndexSource string `name:"actionindex-source" help:"Optional actionindex socket/address for faster ABI rebuild (streams setabi actions instead of scanning slices)"`
+	ChainID     string `name:"chain-id" help:"Chain ID (64 hex characters) recorded in the store binding and checked on every start"`
+	ABIPath     string `name:"abi-source" alias:"abi-path" help:"Path to ABI cache (default: {index-storage}/abis/)"`
+	RebuildABIs bool   `name:"rebuild-abis" help:"Refused: repair the ABI cache with --reset-after-block and a replay from a snapshot"`
 }
 
 func (c *Config) ValidateTraceCleanup() error {

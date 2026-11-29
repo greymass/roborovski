@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/greymass/roborovski/libraries/abicache"
@@ -151,5 +152,57 @@ func TestOperatorModes(t *testing.T) {
 	out, code = run(t, bin, append(base, "--preflight", "--preflight-target", "trace", "--trace-dir", traces)...)
 	if err := json.Unmarshal([]byte(out), &report); err != nil || report.Boundary.Head != 200 || report.Boundary.Epoch != 2 {
 		t.Fatalf("preflight after reset (exit %d): %s", code, out)
+	}
+}
+
+func TestRebuildABIsRefused(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the coreindex binary")
+	}
+	bin := filepath.Join(t.TempDir(), "coreindex")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+
+	managed, _ := crashedStore(t)
+	legacy := filepath.Join(t.TempDir(), "core")
+	if err := os.MkdirAll(filepath.Join(legacy, "abis"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	w, err := abicache.NewWriter(filepath.Join(legacy, "abis"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Write(5, 1, []byte(`{"seed":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	held, _ := crashedStore(t)
+	pub, err := publish.Open(publish.Config{CoreRoot: held, ABIRoot: filepath.Join(held, "abis"), SliceSpan: 100, HeadID: blockIDFromBlob})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pub.Close()
+
+	for name, core := range map[string]string{"manifest": managed, "no manifest": legacy, "writer running": held} {
+		before := treeDigest(t, core)
+		out, code := run(t, bin, "--index-storage", core, "--slice-size", "100", "--rebuild-abis")
+		if code == 0 || !strings.Contains(out, "--rebuild-abis is refused") {
+			t.Fatalf("%s: exit %d: %s", name, code, out)
+		}
+		after := treeDigest(t, core)
+		if len(after) != len(before) {
+			t.Fatalf("%s: refusal changed the file set", name)
+		}
+		for path, d := range before {
+			if after[path] != d {
+				t.Fatalf("%s: refusal changed %s", name, path)
+			}
+		}
+	}
+	for _, root := range []string{legacy, filepath.Join(legacy, "abis")} {
+		if _, err := os.Stat(coremanifest.LockPath(root)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("refusal created %s", coremanifest.LockPath(root))
+		}
 	}
 }

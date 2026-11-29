@@ -19,6 +19,9 @@ const (
 	exitInconclusive = 3
 )
 
+var errRebuildABIsRefused = errors.New("--rebuild-abis is refused: replacing the ABI cache would drop committed ABI history that readers serve, including the ABIs seeded from a snapshot. " +
+	"Repair the ABI cache with --reset-after-block and a replay from a snapshot (docs/direct-ingestion/repair.md), or restore it from a backup of this store")
+
 func (c *Config) abiRoot() string {
 	if c.ABIPath != "" {
 		return c.ABIPath

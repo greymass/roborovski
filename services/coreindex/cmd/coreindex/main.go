@@ -1930,6 +1930,9 @@ func main() {
 		logger.Fatal("%v", err)
 	}
 
+	if cfg.RebuildABIs {
+		logger.Fatal("%v", errRebuildABIsRefused)
+	}
 	if runOperatorMode(cfg, traceConfig) {
 		return
 	}
@@ -2178,52 +2181,6 @@ func main() {
 
 		elapsed := time.Since(startTime)
 		logger.Printf("startup", "  ✓ Repair complete: %d glob entries in %.2fs", globCount, elapsed.Seconds())
-		os.Exit(0)
-	}
-
-	// Handle --rebuild-abis mode: scan slices or query actionindex for setabi actions
-	if cfg.RebuildABIs {
-		logger.Println("startup", "")
-		logger.Println("startup", "Rebuild ABI cache:")
-
-		if cfg.ActionIndexSource != "" {
-			logger.Printf("startup", "  Mode: stream from actionindex (%s)", cfg.ActionIndexSource)
-		} else {
-			logger.Println("startup", "  Mode: scan slices (this may take a while)")
-		}
-		logger.Printf("startup", "  Output: %s", abiPath)
-
-		result, err := RebuildABIs(store, abiPath, cfg.ActionIndexSource, func(tmp string) error {
-			dataEnd, indexLen, err := abicache.CommittedBounds(tmp, committed.Head)
-			if err != nil {
-				return err
-			}
-			if _, err := abicache.TruncateTo(tmp, dataEnd, indexLen); err != nil {
-				return err
-			}
-			binding := publisher.ABIBinding()
-			return coremanifest.WriteBinding(tmp, &binding)
-		})
-		if err != nil {
-			logger.Fatal("ABI rebuild failed: %v", err)
-		}
-		rebuilt, err := abicache.NewWriter(abiPath)
-		if err != nil {
-			logger.Fatal("Failed to open rebuilt ABI cache: %v", err)
-		}
-		if _, err := publisher.Commit(store, rebuilt); err != nil {
-			logger.Fatal("Failed to commit rebuilt ABI cache: %v", err)
-		}
-		rebuilt.Close()
-
-		logger.Println("startup", "")
-		logger.Printf("startup", "  ✓ ABI rebuild complete in %v", result.Duration)
-		logger.Printf("startup", "    Blocks scanned: %d", result.BlocksScanned)
-		logger.Printf("startup", "    Actions scanned: %d", result.ActionsScanned)
-		logger.Printf("startup", "    setabi actions found: %d", result.ABIsFound)
-		logger.Printf("startup", "    ABIs written: %d", result.ABIsWritten)
-		logger.Printf("startup", "    ABIs failed to parse: %d", result.ABIsFailed)
-		store.Close()
 		os.Exit(0)
 	}
 

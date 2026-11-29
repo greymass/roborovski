@@ -10,6 +10,8 @@ Replay after a snapshot at height S starts at S+1. To rebuild from block 900,001
 
 B cannot go below the ABI cache's floor. A store started from a snapshot has its floor at that snapshot's block, and history below it has no source to rebuild from.
 
+This procedure is also how you repair the ABI cache. coreindex refuses `--rebuild-abis`, because a cache rebuilt from slices would replace committed ABI history that readers serve and would lose the ABIs seeded from a snapshot. When the ABI cache is missing entirely, restore it from a backup of the same store.
+
 ## Procedure
 
 1. **Record the published head** H from coreindex's `get_info`. The removed range is B+1 to H.
