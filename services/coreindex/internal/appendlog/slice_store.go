@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/greymass/roborovski/libraries/coremanifest"
 	"github.com/greymass/roborovski/libraries/logger"
 )
 
@@ -81,7 +82,7 @@ func NewSliceStore(basePath string, opts SliceStoreOptions) (*SliceStore, error)
 	startTotal := time.Now()
 	logger.Printf("debug-startup", "NewSliceStore starting for %s...", basePath)
 
-	if err := os.MkdirAll(basePath, 0755); err != nil {
+	if err := coremanifest.MkdirAllDurable(basePath); err != nil {
 		return nil, err
 	}
 

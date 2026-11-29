@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/greymass/roborovski/libraries/coremanifest"
 	"github.com/greymass/roborovski/libraries/logger"
 )
 
@@ -121,7 +122,7 @@ func NewSliceManager(basePath string, blocksPerSlice uint32, maxCachedSlices int
 	}
 
 	// Create directory if needed
-	if err := os.MkdirAll(basePath, 0755); err != nil {
+	if err := coremanifest.MkdirAllDurable(basePath); err != nil {
 		return nil, err
 	}
 

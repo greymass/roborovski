@@ -66,11 +66,13 @@ A reader that finds the published view missing, or failing its size, magic, vers
 ## Commit order
 
 1. Append ABI records and core blocks beyond the manifest's bounds. Committed bytes are never rewritten, except the 4-byte count at the start of `blocks.index` and the finalized byte in a `data.log` header.
-2. Sync `abis.dat` and `abis.index`.
+2. Sync `abis.dat` and `abis.index`, and the ABI root after the writer created either file.
 3. Sync `data.log` and `blocks.index` of every slice written since the last commit, each new slice directory, and the core root when it gained a directory.
 4. Replace the manifest and sync `control`.
 5. Replace the published view.
 6. Notify readers.
+
+A writer that creates a root, `control` or any parent of them syncs the parent of each directory it creates before it relies on that directory.
 
 A crash before step 4 leaves the previous manifest in force; a crash after it leaves the new one. A crash between steps 4 and 5 leaves the published view one commit behind until the next writer starts.
 

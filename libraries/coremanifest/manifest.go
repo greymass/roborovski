@@ -107,14 +107,8 @@ func ReadManifest(coreRoot string) (*Manifest, error) {
 
 // WriteManifest publishes m: temporary file, fsync, rename, directory fsync.
 func WriteManifest(coreRoot string, m *Manifest) error {
-	dir := filepath.Join(coreRoot, ControlDirName)
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			return err
-		}
-		if err := SyncDir(coreRoot); err != nil {
-			return err
-		}
+	if err := MkdirAllDurable(filepath.Join(coreRoot, ControlDirName)); err != nil {
+		return err
 	}
 	return WriteFileAtomic(ManifestPath(coreRoot), m.MarshalBinary())
 }

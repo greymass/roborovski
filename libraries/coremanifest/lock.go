@@ -20,7 +20,7 @@ type WriterLock struct {
 func LockPath(root string) string { return filepath.Join(root, LockName) }
 
 func AcquireWriterLock(root string) (*WriterLock, error) {
-	if err := os.MkdirAll(root, 0755); err != nil {
+	if err := MkdirAllDurable(root); err != nil {
 		return nil, err
 	}
 	path := LockPath(root)

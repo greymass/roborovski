@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/greymass/roborovski/libraries/coremanifest"
 )
 
 type Writer struct {
@@ -15,7 +17,7 @@ type Writer struct {
 }
 
 func NewWriter(basePath string) (*Writer, error) {
-	if err := os.MkdirAll(basePath, 0755); err != nil {
+	if err := coremanifest.MkdirAllDurable(basePath); err != nil {
 		return nil, fmt.Errorf("failed to create directory: %w", err)
 	}
 
@@ -30,6 +32,12 @@ func NewWriter(basePath string) (*Writer, error) {
 	if err != nil {
 		dataFile.Close()
 		return nil, fmt.Errorf("failed to open index file: %w", err)
+	}
+
+	if err := coremanifest.SyncDir(basePath); err != nil {
+		dataFile.Close()
+		indexFile.Close()
+		return nil, err
 	}
 
 	return &Writer{
