@@ -53,7 +53,7 @@ The report names the `boundary` it inspected (the published `head`, `head_id`, `
 | `block source` | Direct ingestion: reported as unestablished, because nodeos needs the blocks between the snapshot and the head from its blocks log or its peers and the preflight cannot see either. |
 | `trace input` | Trace ingestion: the trace directory holds the block after the head. |
 
-A store written before the release has no manifest yet. Its report sets `boundary.adoption` and inspects the head that a release writer would adopt at its first start.
+A store written before the release has no manifest yet. Its report sets `boundary.adoption` and inspects the head that a release writer would adopt at its first start. The `manifest` check fails with the writer's own reason when the writer would refuse to adopt the store, as described in [Recover](recover.md).
 
 ## Limits
 

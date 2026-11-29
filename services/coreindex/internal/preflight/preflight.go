@@ -11,6 +11,7 @@ import (
 
 	"github.com/greymass/roborovski/libraries/coremanifest"
 	"github.com/greymass/roborovski/services/coreindex/internal/appendlog"
+	"github.com/greymass/roborovski/services/coreindex/internal/publish"
 )
 
 const DirectSliceSpan = 10000
@@ -170,7 +171,7 @@ func inspect(o Options) *Report {
 			r.add("manifest", Fail, "the roots are bound but control/manifest is missing")
 			return r
 		}
-		a, err := appendlog.FindAdoptionBoundary(o.CoreRoot, o.SliceSpan)
+		a, _, _, err := publish.AdoptionBoundary(o.CoreRoot, o.ABIRoot, o.SliceSpan)
 		if err != nil {
 			r.add("manifest", Fail, "no manifest, and the store cannot be adopted: %v", err)
 			return r

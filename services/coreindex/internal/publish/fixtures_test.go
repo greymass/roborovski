@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/greymass/roborovski/libraries/abicache"
@@ -173,10 +174,31 @@ func emit(t *testing.T, name, crashed string) {
 	if err != nil {
 		expect.Outcome = "refused"
 		expect.Adopted = false
+		requirePreserved(t, crashed, work)
+		fmt.Printf("fixture %s: %v\n", name, err)
 	}
 	writeDigests(t, work, filepath.Join(dir, "after.sha256"), expect.Adopted)
 	writeExpect(t, dir, expect)
 	fmt.Printf("fixture %s: %s at block %d\n", name, expect.Outcome, expect.Head)
+}
+
+// requirePreserved fails when a refused recovery changed or removed any file the store held before it started.
+func requirePreserved(t *testing.T, before, after string) {
+	t.Helper()
+	dir := t.TempDir()
+	writeDigests(t, before, filepath.Join(dir, "before"), false)
+	writeDigests(t, after, filepath.Join(dir, "after"), false)
+	b, _ := os.ReadFile(filepath.Join(dir, "before"))
+	a, _ := os.ReadFile(filepath.Join(dir, "after"))
+	kept := map[string]bool{}
+	for l := range strings.SplitSeq(string(a), "\n") {
+		kept[l] = true
+	}
+	for l := range strings.SplitSeq(string(b), "\n") {
+		if l != "" && !kept[l] {
+			t.Fatalf("refused recovery changed %s", l)
+		}
+	}
 }
 
 func fixtureBlob(n uint32) []byte { return blob(n)[:40] }
@@ -247,18 +269,95 @@ func TestWriteRecoveryFixtures(t *testing.T) {
 	}
 	emit(t, "published-behind-manifest", behind)
 
-	pre := crashedStore(t, 9990, 9996, 9999)
+	emit(t, "adopt-pre-protocol", preProtocolStore(t, 9990, 9996, 9999))
+
+	empty := preProtocolStore(t, 9990, 9999, 9999)
+	next := filepath.Join(empty, "history_0000010001-0000020000")
+	if err := os.MkdirAll(next, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(next, "data.log"), appendlog.NewDataLogHeader(fixtureSpan, 10001, 20000).Bytes(), 0644); err != nil {
+		t.Fatal(err)
+	}
+	emit(t, "adopt-empty-newest-slice", empty)
+
+	torn := preProtocolStore(t, 2, 10006, 10006)
+	index := filepath.Join(torn, "history_0000010001-0000020000", "blocks.index")
+	st, err = os.Stat(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(index, st.Size()-1); err != nil {
+		t.Fatal(err)
+	}
+	emit(t, "adopt-unreadable-newest-index", torn)
+
+	noABI := preProtocolStore(t, 9990, 9999, 9999)
+	if err := os.RemoveAll(filepath.Join(noABI, "abis")); err != nil {
+		t.Fatal(err)
+	}
+	emit(t, "adopt-missing-abi-cache", noABI)
+
+	geometry := preProtocolStore(t, 9990, 9999, 9999)
+	if err := patchFile(filepath.Join(geometry, "history_0000000001-0000010000", "data.log"), 0, appendlog.NewDataLogHeader(1000, 1, 1000).Bytes()[:20]); err != nil {
+		t.Fatal(err)
+	}
+	emit(t, "adopt-wrong-slice-geometry", geometry)
+
+	corrupt := crashedStore(t, 9990, 9999, 9999)
+	m, err := coremanifest.ReadManifest(corrupt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crcByte := filepath.Join(corrupt, "history_0000000001-0000010000", "data.log")
+	b, err := os.ReadFile(crcByte)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := patchFile(crcByte, int64(m.SliceDataEnd)-1, []byte{b[m.SliceDataEnd-1] ^ 0xff}); err != nil {
+		t.Fatal(err)
+	}
+	emit(t, "restart-corrupt-head-record", corrupt)
+
+	other := crashedStore(t, 9990, 9999, 9999)
+	if m, err = coremanifest.ReadManifest(other); err != nil {
+		t.Fatal(err)
+	}
+	m.HeadID[0] ^= 0xff
+	if err := coremanifest.WriteManifest(other, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := coremanifest.WritePublished(other, m); err != nil {
+		t.Fatal(err)
+	}
+	emit(t, "restart-head-id-mismatch", other)
+}
+
+// preProtocolStore is a crashed store with its manifest, published view and bindings removed, as trace ingestion left stores before the protocol.
+func preProtocolStore(t *testing.T, first, committedTo, writtenTo uint32) string {
+	t.Helper()
+	core := crashedStore(t, first, committedTo, writtenTo)
 	for _, p := range []string{
-		coremanifest.ManifestPath(pre),
-		coremanifest.PublishedPath(pre),
-		coremanifest.BindingPath(pre),
-		coremanifest.BindingPath(filepath.Join(pre, "abis")),
+		coremanifest.ManifestPath(core),
+		coremanifest.PublishedPath(core),
+		coremanifest.BindingPath(core),
+		coremanifest.BindingPath(filepath.Join(core, "abis")),
 	} {
 		if err := os.Remove(p); err != nil {
 			t.Fatal(err)
 		}
 	}
-	emit(t, "adopt-pre-protocol", pre)
+	return core
+}
+
+func patchFile(path string, off int64, b []byte) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.WriteAt(b, off)
+	return err
 }
 
 var fixturesCheck = flag.String("recovery-fixtures-check", "", "recover each shared fixture in this directory and compare it with after.sha256")

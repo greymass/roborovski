@@ -235,6 +235,15 @@ func TestPreflightStoreStates(t *testing.T) {
 	}
 	expect(t, r, ResultReady, "chain", Unknown)
 
+	index := filepath.Join(abi, "abis.index")
+	if err := os.Rename(index, index+".away"); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, Run(o), ResultBlocked, "manifest", Fail)
+	if err := os.Rename(index+".away", index); err != nil {
+		t.Fatal(err)
+	}
+
 	coremanifest.WriteBinding(core, &coremanifest.Binding{Role: coremanifest.RoleCore, SliceSpan: 100})
 	expect(t, Run(o), ResultBlocked, "binding", Fail)
 }

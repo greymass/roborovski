@@ -182,6 +182,21 @@ func (p *Publisher) prepare() error {
 		return p.adoptStore()
 	}
 	m := p.manifest
+	if m.Head > 0 {
+		data, err := appendlog.CommittedHead(p.cfg.CoreRoot, p.cfg.SliceSpan, appendlog.CoreBounds{
+			Head: m.Head, SliceDataEnd: m.SliceDataEnd, SliceIndexLen: m.SliceIndexLen,
+		})
+		if err != nil {
+			return fmt.Errorf("recover core storage to committed block %d: %w", m.Head, err)
+		}
+		id, err := p.cfg.HeadID(data)
+		if err != nil {
+			return fmt.Errorf("recover core storage: block ID of block %d: %w", m.Head, err)
+		}
+		if id != m.HeadID {
+			return fmt.Errorf("recover core storage: committed head block %d is %x, manifest commits %x", m.Head, id, m.HeadID)
+		}
+	}
 	report, err := appendlog.TruncateToCommitted(p.cfg.CoreRoot, p.cfg.SliceSpan, appendlog.CoreBounds{
 		Head: m.Head, SliceDataEnd: m.SliceDataEnd, SliceIndexLen: m.SliceIndexLen,
 	})
@@ -205,20 +220,32 @@ func (p *Publisher) prepare() error {
 	return nil
 }
 
+// AdoptionBoundary finds where a store without a manifest would be adopted and checks, without changing anything, that the head slice and the ABI cache can be adopted there.
+func AdoptionBoundary(coreRoot, abiRoot string, span uint32) (a appendlog.Adoption, abiEnd uint64, abiLen uint32, err error) {
+	if a, err = appendlog.FindAdoptionBoundary(coreRoot, span); err != nil {
+		return a, 0, 0, fmt.Errorf("adopt existing store: %w", err)
+	}
+	if a.Head > 0 {
+		if _, err = appendlog.CommittedHead(coreRoot, span, a.CoreBounds); err != nil {
+			return a, 0, 0, fmt.Errorf("adopt existing store at block %d: %w", a.Head, err)
+		}
+		for _, name := range []string{"abis.index", "abis.dat"} {
+			if _, err = os.Stat(filepath.Join(abiRoot, name)); err != nil {
+				return a, 0, 0, fmt.Errorf("adopt existing store: core storage holds history through block %d but %s is missing; restore the ABI cache that belongs to this store",
+					a.Head, filepath.Join(abiRoot, name))
+			}
+		}
+	}
+	if abiEnd, abiLen, err = abicache.CommittedBounds(abiRoot, a.Head); err != nil {
+		return a, 0, 0, fmt.Errorf("adopt existing ABI cache: %w", err)
+	}
+	return a, abiEnd, abiLen, nil
+}
+
 func (p *Publisher) adoptStore() error {
-	a, err := appendlog.FindAdoptionBoundary(p.cfg.CoreRoot, p.cfg.SliceSpan)
+	a, abiEnd, abiLen, err := AdoptionBoundary(p.cfg.CoreRoot, p.cfg.ABIRoot, p.cfg.SliceSpan)
 	if err != nil {
-		return fmt.Errorf("adopt existing store: %w", err)
-	}
-	if _, err := appendlog.TruncateToCommitted(p.cfg.CoreRoot, p.cfg.SliceSpan, a.CoreBounds); err != nil {
-		return fmt.Errorf("adopt existing store at block %d: %w", a.Head, err)
-	}
-	abiEnd, abiLen, err := abicache.CommittedBounds(p.cfg.ABIRoot, a.Head)
-	if err != nil {
-		return fmt.Errorf("adopt existing ABI cache: %w", err)
-	}
-	if _, err := abicache.TruncateTo(p.cfg.ABIRoot, abiEnd, abiLen); err != nil {
-		return fmt.Errorf("adopt existing ABI cache: %w", err)
+		return err
 	}
 	m := &coremanifest.Manifest{
 		CoreUUID: p.core.CoreUUID, ABIUUID: p.core.ABIUUID, Epoch: 1,
@@ -229,6 +256,12 @@ func (p *Publisher) adoptStore() error {
 		if m.HeadID, err = p.cfg.HeadID(a.HeadData); err != nil {
 			return fmt.Errorf("adopt existing store: block ID of block %d: %w", a.Head, err)
 		}
+	}
+	if _, err := appendlog.TruncateToCommitted(p.cfg.CoreRoot, p.cfg.SliceSpan, a.CoreBounds); err != nil {
+		return fmt.Errorf("adopt existing store at block %d: %w", a.Head, err)
+	}
+	if _, err := abicache.TruncateTo(p.cfg.ABIRoot, abiEnd, abiLen); err != nil {
+		return fmt.Errorf("adopt existing ABI cache: %w", err)
 	}
 	if err := coremanifest.WriteBinding(p.cfg.CoreRoot, p.core); err != nil {
 		return err

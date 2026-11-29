@@ -211,7 +211,7 @@ func TruncateToCommitted(basePath string, span uint32, b CoreBounds) (TruncateRe
 		if head == nil {
 			return report, fmt.Errorf("committed head block %d: slice %d is missing", b.Head, headSlice)
 		}
-		if err := checkCommittedSlice(head.path, b); err != nil {
+		if _, err := checkCommittedSlice(head.path, span, headSlice, b); err != nil {
 			return report, err
 		}
 	}
@@ -291,29 +291,83 @@ func TruncateToCommitted(basePath string, span uint32, b CoreBounds) (TruncateRe
 	return report, nil
 }
 
-func checkCommittedSlice(dir string, b CoreBounds) error {
+func checkSliceHeader(dataPath string, span, sliceNum uint32) error {
+	hdr, err := ReadDataLogHeader(dataPath)
+	if err != nil {
+		return fmt.Errorf("%s: %w", dataPath, err)
+	}
+	start, max := sliceNum*span+1, (sliceNum+1)*span
+	if hdr.BlocksPerSlice != span || hdr.StartBlock != start || hdr.EndBlock != max {
+		return fmt.Errorf("%s header records %d-block slice %d-%d; the store requires %d-block slice %d-%d",
+			dataPath, hdr.BlocksPerSlice, hdr.StartBlock, hdr.EndBlock, span, start, max)
+	}
+	return nil
+}
+
+// checkCommittedSlice verifies the head slice's geometry and the committed head record, returning the decompressed head block.
+func checkCommittedSlice(dir string, span, sliceNum uint32, b CoreBounds) ([]byte, error) {
 	if b.SliceIndexLen == 0 {
-		return fmt.Errorf("committed head block %d: manifest names an empty index", b.Head)
+		return nil, fmt.Errorf("committed head block %d: manifest names an empty index", b.Head)
+	}
+	dataPath := filepath.Join(dir, "data.log")
+	if err := checkSliceHeader(dataPath, span, sliceNum); err != nil {
+		return nil, err
 	}
 	indexPath := filepath.Join(dir, "blocks.index")
 	entry, err := readIndexEntry(indexPath, b.SliceIndexLen-1)
 	if err != nil {
-		return fmt.Errorf("committed head block %d: %w", b.Head, err)
+		return nil, fmt.Errorf("committed head block %d: %w", b.Head, err)
 	}
 	if entry.BlockNum != b.Head {
-		return fmt.Errorf("committed head block %d: index entry %d holds block %d", b.Head, b.SliceIndexLen-1, entry.BlockNum)
+		return nil, fmt.Errorf("committed head block %d: index entry %d holds block %d", b.Head, b.SliceIndexLen-1, entry.BlockNum)
 	}
 	if end := entry.Offset + 8 + uint64(entry.Size); end != b.SliceDataEnd {
-		return fmt.Errorf("committed head block %d ends at byte %d, manifest says %d", b.Head, end, b.SliceDataEnd)
+		return nil, fmt.Errorf("committed head block %d ends at byte %d, manifest says %d", b.Head, end, b.SliceDataEnd)
 	}
-	st, err := os.Stat(filepath.Join(dir, "data.log"))
+	st, err := os.Stat(dataPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if st.Size() < int64(b.SliceDataEnd) {
-		return fmt.Errorf("committed head block %d: data.log holds %d bytes, manifest commits %d", b.Head, st.Size(), b.SliceDataEnd)
+		return nil, fmt.Errorf("committed head block %d: data.log holds %d bytes, manifest commits %d", b.Head, st.Size(), b.SliceDataEnd)
 	}
-	return nil
+	reader, err := NewReaderWithHeader(dataPath)
+	if err != nil {
+		return nil, fmt.Errorf("committed head block %d: %w", b.Head, err)
+	}
+	raw, err := reader.ReadAt(entry.Offset)
+	reader.Close()
+	if err == nil {
+		raw, err = decompressData(raw)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("committed head block %d in %s fails its check (%v)", b.Head, dir, err)
+	}
+	if len(raw) < 4 {
+		return nil, fmt.Errorf("committed head block %d in %s is %d bytes, too short for its header", b.Head, dir, len(raw))
+	}
+	if n := binary.LittleEndian.Uint32(raw[0:4]); n != b.Head {
+		return nil, fmt.Errorf("committed head block %d: the record in %s holds block %d", b.Head, dir, n)
+	}
+	return raw, nil
+}
+
+// CommittedHead verifies the slice that holds b's head and returns the decompressed head block, or nil when b is empty.
+func CommittedHead(basePath string, span uint32, b CoreBounds) ([]byte, error) {
+	if b.Head == 0 {
+		return nil, nil
+	}
+	dirs, err := listSliceDirs(basePath, span)
+	if err != nil {
+		return nil, err
+	}
+	headSlice := (b.Head - 1) / span
+	for _, d := range dirs {
+		if d.num == headSlice {
+			return checkCommittedSlice(d.path, span, headSlice, b)
+		}
+	}
+	return nil, fmt.Errorf("committed head block %d: slice %d is missing", b.Head, headSlice)
 }
 
 func readIndexCount(path string) (uint32, error) {
@@ -424,11 +478,13 @@ func FindAdoptionBoundary(basePath string, span uint32) (Adoption, error) {
 		return a, err
 	}
 	for i := len(dirs) - 1; i >= 0; i-- {
-		idx, err := LoadBlockIndex(filepath.Join(dirs[i].path, "blocks.index"))
-		if err != nil || idx.Count() == 0 {
+		entries, err := adoptionIndex(dirs[i].path)
+		if err != nil {
+			return a, err
+		}
+		if len(entries) == 0 {
 			continue
 		}
-		entries := idx.GetAllEntries()
 		for j := 1; j < len(entries); j++ {
 			if entries[j].BlockNum != entries[j-1].BlockNum+1 {
 				return a, fmt.Errorf("slice %s index jumps from block %d to %d", filepath.Base(dirs[i].path), entries[j-1].BlockNum, entries[j].BlockNum)
@@ -455,6 +511,33 @@ func FindAdoptionBoundary(basePath string, span uint32) (Adoption, error) {
 		break
 	}
 	return a, nil
+}
+
+// adoptionIndex reads a slice's index for adoption; a slice may be skipped only when it holds no block records.
+func adoptionIndex(dir string) ([]BlockIndexEntry, error) {
+	indexPath := filepath.Join(dir, "blocks.index")
+	dataPath := filepath.Join(dir, "data.log")
+	index, err := os.ReadFile(indexPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if len(index) == 0 || (len(index) >= 4 && binary.LittleEndian.Uint32(index[0:4]) == 0) {
+		st, err := os.Stat(dataPath)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if err == nil && st.Size() > HeaderSize {
+			return nil, fmt.Errorf("%s holds %d bytes but its blocks.index lists no blocks; repair or remove slice %s before adopting the store",
+				dataPath, st.Size(), filepath.Base(dir))
+		}
+		return nil, nil
+	}
+	idx, err := LoadBlockIndex(indexPath)
+	if err != nil {
+		return nil, fmt.Errorf("%s holds %d bytes, short of the entries its count names (%v); repair or remove slice %s before adopting the store",
+			indexPath, len(index), err, filepath.Base(dir))
+	}
+	return idx.GetAllEntries(), nil
 }
 
 // BoundsAt returns the store's bounds cut after block n, reading n's record and checking its CRC.
