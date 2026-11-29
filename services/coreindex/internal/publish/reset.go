@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/greymass/roborovski/libraries/abicache"
 	"github.com/greymass/roborovski/libraries/coremanifest"
@@ -113,20 +112,8 @@ func (p *Publisher) ResetAfter(n uint32, hook func(ResetStep) error) (*ResetResu
 		return res, err
 	}
 
-	// abis.index is memory-mapped by readers, so it is replaced by rename and never truncated in place.
-	indexPath := filepath.Join(p.cfg.ABIRoot, "abis.index")
-	index, err := os.ReadFile(indexPath)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := abicache.ReplaceIndex(p.cfg.ABIRoot, m.ABIIndexLen); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return res, err
-	}
-	keep := int(m.ABIIndexLen) * 20
-	if len(index) < keep {
-		return res, fmt.Errorf("abis.index holds %d bytes, manifest commits %d", len(index), keep)
-	}
-	if len(index) > keep {
-		if err := coremanifest.WriteFileAtomic(indexPath, index[:keep]); err != nil {
-			return res, fmt.Errorf("replace abis.index: %w", err)
-		}
 	}
 	if err := step(ResetABIIndexReplaced); err != nil {
 		return res, err

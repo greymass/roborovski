@@ -112,27 +112,25 @@ func (s *Store) Poll() error {
 		r = opened
 	}
 
-	epochChanged, err := r.RefreshView()
-	if err != nil {
-		return err
-	}
-	m := r.Manifest()
-	if m == nil || m.Empty() {
-		s.setState(NotReady)
-		return nil
-	}
-	head, _, err := r.GetStateProps(true)
-	if err != nil {
+	if _, _, err := r.GetStateProps(true); err != nil {
 		if errors.Is(err, corereader.ErrNotReady) {
 			s.setState(NotReady)
 			return nil
 		}
 		return err
 	}
+	// A query may refresh the shared reader first, so a reset is found against the served epoch, not RefreshView's result.
+	m := r.Manifest()
+	if m == nil || m.Empty() {
+		s.setState(NotReady)
+		return nil
+	}
+	head := m.Head
 	if fi, err := os.Stat(coremanifest.PublishedPath(s.root)); err == nil {
 		s.manifestAt.Store(fi.ModTime().UnixNano())
 	}
 	prev := s.manifest.Swap(m)
+	epochChanged := prev != nil && prev.Epoch != m.Epoch
 	old := s.served.Load()
 	metricCommittedHead.Set(float64(m.Head))
 	metricABIHead.Set(float64(m.Head))

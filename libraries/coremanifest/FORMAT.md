@@ -59,7 +59,7 @@ A writer replaces the manifest by writing a temporary file in `control`, syncing
 
 A writer replaces the published view by writing a temporary file in `control` and renaming it over `published`, with no sync, only after the manifest's directory sync has returned. A rename is visible to every process as soon as it returns, and a power cut can take back an unsynced rename, so this order keeps the view readers see at or behind the durable manifest.
 
-A writer copies the manifest to the published view at start, once recovery or adoption has finished, and after a reset's epoch-bumped manifest, before it appends or removes anything else.
+A writer copies the manifest to the published view at start, after it checks the committed head and before recovery removes anything, or once adoption has finished. It copies it again after a reset's epoch-bumped manifest, before it appends or removes anything else. A reset interrupted before that copy leaves readers on the old epoch, and the next writer start or `coreindex --recover` moves them to the new one before removing the history above it.
 
 A reader that finds the published view missing, or failing its size, magic, version or checksum, keeps serving its last good view. A reader with no good view waits when a manifest exists. A store with neither file was written before this format, and a reader serves it without a bound.
 
@@ -80,7 +80,7 @@ The file is a 4-byte entry count followed by 32-byte entries (block number u32, 
 
 ## Recovery
 
-On start the writer takes both locks and truncates everything beyond the manifest: slice directories above the head slice are removed, the head slice's `data.log` and `blocks.index` are cut to the committed length and count, a finalized flag on a head slice that ends before its last block is cleared, and `abis.dat` and `abis.index` are cut to their committed lengths. It then copies the manifest to the published view. When the store holds less than the manifest commits, the writer stops without changing anything. The redo source supplies every block above the head.
+On start the writer takes both locks, checks the committed head record, copies the manifest to the published view, and then truncates everything beyond the manifest: slice directories above the head slice are removed, the head slice's `data.log` and `blocks.index` are cut to the committed length and count, a finalized flag on a head slice that ends before its last block is cleared, `abis.index` is replaced by a copy of its committed entries renamed into place, and `abis.dat` is cut to its committed length. Readers map `abis.index`, so a writer never shortens it in place; a reader keeps its mapping of the old file until it reopens the new one. When the store holds less than the manifest commits, the writer stops without changing anything. The redo source supplies every block above the head.
 
 A store written before this format has no manifest. The first writer to open it takes the newest indexed block as the head after checking its record's CRC, cuts anything beyond it, writes both bindings, and then writes a manifest with epoch 1 and its published view. It stops without changes when the head record fails its check.
 

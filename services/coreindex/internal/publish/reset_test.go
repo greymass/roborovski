@@ -7,9 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"sort"
+	"syscall"
 	"testing"
 
+	"github.com/greymass/roborovski/libraries/abicache"
 	"github.com/greymass/roborovski/libraries/coremanifest"
 )
 
@@ -275,4 +278,167 @@ func TestRecover(t *testing.T) {
 		t.Fatalf("recover accepted a store shorter than its manifest (%d bytes)", st.Size())
 	}
 	sameTree(t, tree(t, short), before)
+}
+
+const firstContract = 1000
+
+// pagedStore commits blocks 2 to 350 with an ABI index several pages long, so a reset to block 200 frees whole pages.
+func pagedStore(t *testing.T) (string, int) {
+	t.Helper()
+	perBlock := 3*os.Getpagesize()/20/349 + 1
+	core, abi := roots(t)
+	e := open(t, core, abi)
+	for n := uint32(2); n <= 350; n++ {
+		for c := 0; c < perBlock; c++ {
+			if err := e.abiW.Write(n, uint64(firstContract+c), []byte(fmt.Sprintf(`{"c":%d,"n":%d}`, c, n))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.write(t, n, n)
+	}
+	e.commit(t)
+	e.close(t)
+	return core, perBlock
+}
+
+// mapIndex maps abis.index the way a reader does and returns the mapping, its bytes at the time, and its inode.
+func mapIndex(t *testing.T, abi string) ([]byte, []byte, uint64) {
+	t.Helper()
+	path := filepath.Join(abi, "abis.index")
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	st, _ := f.Stat()
+	mapped, err := syscall.Mmap(int(f.Fd()), 0, len(want), syscall.PROT_READ, syscall.MAP_SHARED)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Munmap(mapped) })
+	return mapped, want, st.Sys().(*syscall.Stat_t).Ino
+}
+
+func readMapping(mapped []byte) (out []byte, fault any) {
+	defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
+	defer func() { fault = recover() }()
+	out = make([]byte, len(mapped))
+	copy(out, mapped)
+	return out, nil
+}
+
+func TestResetCompletionKeepsReaderMappings(t *testing.T) {
+	paged, perBlock := pagedStore(t)
+	finishes := map[string]func(t *testing.T, core, abi string){
+		"recover": func(t *testing.T, core, abi string) {
+			if _, _, err := Recover(cfgFor(core, abi)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"reset": func(t *testing.T, core, abi string) {
+			if res, err := reset(t, core, abi, 200, nil); err != nil || !res.Resumed {
+				t.Fatalf("finishing reset: %+v %v", res, err)
+			}
+		},
+		"writer start": func(t *testing.T, core, abi string) {
+			e := open(t, core, abi)
+			e.close(t)
+		},
+	}
+	for _, step := range []ResetStep{ResetManifestWritten, ResetPublishedWritten, ResetSlicesRemoved} {
+		for name, finish := range finishes {
+			t.Run(fmt.Sprintf("step %d then %s", step, name), func(t *testing.T) {
+				core, abi := cloneStore(t, paged)
+				reader, err := abicache.NewReader(abi)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer reader.Close()
+				if err := reader.SetLimit(abicache.ManifestLimit(core)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := reader.Get(firstContract, 350); err != nil {
+					t.Fatal(err)
+				}
+				mapped, before, ino := mapIndex(t, abi)
+
+				if _, err := reset(t, core, abi, 200, func(s ResetStep) error {
+					if s == step {
+						return errKilled
+					}
+					return nil
+				}); !errors.Is(err, errKilled) {
+					t.Fatal(err)
+				}
+				finish(t, core, abi)
+
+				got, fault := readMapping(mapped)
+				if fault != nil {
+					t.Fatalf("reading the mapping after the reset finished faulted: %v", fault)
+				}
+				if !bytes.Equal(got, before) {
+					t.Fatal("the mapped index changed under the reader")
+				}
+				st, err := os.Stat(filepath.Join(abi, "abis.index"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if st.Sys().(*syscall.Stat_t).Ino == ino {
+					t.Fatal("abis.index was shortened in place")
+				}
+				pv, err := coremanifest.ReadPublished(core)
+				if err != nil || pv.Epoch != 2 || pv.Head != 200 {
+					t.Fatalf("published view %+v, %v", pv, err)
+				}
+				if st.Size() != int64(pv.ABIIndexLen)*20 || int(pv.ABIIndexLen) != 199*perBlock+200/37 {
+					t.Fatalf("abis.index holds %d bytes for %d committed entries", st.Size(), pv.ABIIndexLen)
+				}
+				for _, at := range []uint32{150, 200, 300} {
+					want := min(at, 200)
+					abiJSON, err := reader.Get(firstContract+1, at)
+					if err != nil || string(abiJSON) != fmt.Sprintf(`{"c":1,"n":%d}`, want) {
+						t.Fatalf("ABI at block %d: %s, %v; want block %d's", at, abiJSON, err, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestRecoveryPublishesBeforeRemovingHistory(t *testing.T) {
+	crashed := crashedWriter(t)
+	core, abi := cloneStore(t, crashed)
+	reset(t, core, abi, 200, func(s ResetStep) error {
+		if s == ResetManifestWritten {
+			return errKilled
+		}
+		return nil
+	})
+	if pv, _ := coremanifest.ReadPublished(core); pv.Epoch != 1 {
+		t.Fatalf("published view at epoch %d before recovery", pv.Epoch)
+	}
+	abiBefore := tree(t, abi)
+
+	p, err := Open(cfgFor(core, abi))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.FaultHook = killAt(StepRecoveryPublished)
+	if err := p.Prepare(); !errors.Is(err, errKilled) {
+		t.Fatalf("prepare: %v", err)
+	}
+	p.ReleaseLocks()
+	if pv, err := coremanifest.ReadPublished(core); err != nil || pv.Epoch != 2 || pv.Head != 200 {
+		t.Fatalf("published view %+v, %v", pv, err)
+	}
+	for _, s := range []uint32{2, 3} {
+		if _, err := os.Stat(sliceDirOf(core, s)); err != nil {
+			t.Fatalf("slice %d was removed before readers saw epoch 2", s)
+		}
+	}
+	sameTree(t, tree(t, abi), abiBefore)
 }

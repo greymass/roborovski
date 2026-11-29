@@ -31,6 +31,7 @@ const (
 	StepPublishedWritten
 	StepCoreBindingWritten
 	StepChainIDCoreWritten
+	StepRecoveryPublished
 )
 
 type Config struct {
@@ -112,7 +113,8 @@ func (p *Publisher) load() error {
 			return err
 		}
 	}
-	removeStrayTemps(filepath.Join(p.cfg.CoreRoot, coremanifest.ControlDirName))
+	removeStrayTemps(filepath.Join(p.cfg.CoreRoot, coremanifest.ControlDirName), coremanifest.ManifestName, coremanifest.PublishedName)
+	removeStrayTemps(p.cfg.ABIRoot, "abis.index")
 
 	core, err := readBinding(p.cfg.CoreRoot)
 	if err != nil {
@@ -175,12 +177,15 @@ func readBinding(root string) (*coremanifest.Binding, error) {
 	return b, nil
 }
 
-// Prepare adopts a store that has no manifest, and otherwise truncates both roots to the manifest, then publishes the manifest to readers.
+// Prepare adopts a store that has no manifest, and otherwise publishes the manifest to readers, then truncates both roots to it.
 func (p *Publisher) Prepare() error {
-	if err := p.prepare(); err != nil {
-		return err
+	if p.adopt {
+		if err := p.adoptStore(); err != nil {
+			return err
+		}
+		return p.publishView()
 	}
-	return p.publishView()
+	return p.recoverStore()
 }
 
 func (p *Publisher) publishView() error {
@@ -190,10 +195,7 @@ func (p *Publisher) publishView() error {
 	return nil
 }
 
-func (p *Publisher) prepare() error {
-	if p.adopt {
-		return p.adoptStore()
-	}
+func (p *Publisher) recoverStore() error {
 	m := p.manifest
 	if m.Head > 0 {
 		data, err := appendlog.CommittedHead(p.cfg.CoreRoot, p.cfg.SliceSpan, appendlog.CoreBounds{
@@ -209,6 +211,13 @@ func (p *Publisher) prepare() error {
 		if id != m.HeadID {
 			return fmt.Errorf("recover core storage: committed head block %d is %x, manifest commits %x", m.Head, id, m.HeadID)
 		}
+	}
+	// Readers must leave an interrupted reset's old epoch before anything above the new head is removed.
+	if err := p.publishView(); err != nil {
+		return err
+	}
+	if err := p.fault(StepRecoveryPublished); err != nil {
+		return err
 	}
 	report, err := appendlog.TruncateToCommitted(p.cfg.CoreRoot, p.cfg.SliceSpan, appendlog.CoreBounds{
 		Head: m.Head, SliceDataEnd: m.SliceDataEnd, SliceIndexLen: m.SliceIndexLen,
@@ -373,14 +382,16 @@ func (p *Publisher) Commit(core CoreStore, abi ABIStore) (bool, error) {
 	return true, nil
 }
 
-func removeStrayTemps(dir string) {
+func removeStrayTemps(dir string, names ...string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "."+coremanifest.ManifestName+".tmp-") || strings.HasPrefix(e.Name(), "."+coremanifest.PublishedName+".tmp-") {
-			os.Remove(filepath.Join(dir, e.Name()))
+		for _, name := range names {
+			if strings.HasPrefix(e.Name(), "."+name+".tmp-") {
+				os.Remove(filepath.Join(dir, e.Name()))
+			}
 		}
 	}
 }

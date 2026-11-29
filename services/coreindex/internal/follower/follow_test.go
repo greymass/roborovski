@@ -395,3 +395,119 @@ func TestFollowerTracksTraceWriter(t *testing.T) {
 		t.Fatalf("%d reads of retained history failed; first: %v", n, firstFailure.Load())
 	}
 }
+
+func (r *recorder) epochCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.epochs
+}
+
+func followerAt15000(t *testing.T) (core, abi string, s *Store, rec *recorder) {
+	t.Helper()
+	dir := t.TempDir()
+	core, abi = filepath.Join(dir, "core"), filepath.Join(dir, "core", "abis")
+	w := openWriter(t, core, abi)
+	w.write(t, 2, 15000)
+	w.commit(t)
+	w.close()
+	rec = &recorder{}
+	s = NewStore(core, corereader.QueryReaderOptions(), rec.hooks())
+	t.Cleanup(func() { s.Close() })
+	poll(t, s)
+	expectServed(t, s, 15000, Ready)
+	if m := s.Manifest(); m.Epoch != 1 {
+		t.Fatalf("epoch %d before the reset", m.Epoch)
+	}
+	return core, abi, s, rec
+}
+
+func expectRetained(t *testing.T, s *Store, head uint32) {
+	t.Helper()
+	for _, n := range []uint32{2, 5000, head - 1} {
+		if data, err := s.GetBlock(n); err != nil || !bytes.Equal(data, blob(n)) {
+			t.Fatalf("retained block %d: %v", n, err)
+		}
+	}
+}
+
+func TestResetNotifiesOnceWhenAQueryRefreshesFirst(t *testing.T) {
+	core, abi, s, rec := followerAt15000(t)
+	resetTo(t, core, abi, 10000)
+
+	if n, err := s.GetBlockByGlob(uint64(12000)*10 + 5); err == nil {
+		t.Fatalf("glob in removed block 12000 served as block %d", n)
+	}
+	if s.currentReader().Manifest().Epoch != 2 {
+		t.Fatal("the query did not move the shared reader to epoch 2")
+	}
+	if changed, err := s.currentReader().RefreshView(); err != nil || changed {
+		t.Fatalf("second refresh: changed=%v %v", changed, err)
+	}
+	if n, err := s.GetBlockByGlob(uint64(9000)*10 + 5); err != nil || n != 9000 {
+		t.Fatalf("glob in block 9000: %d, %v", n, err)
+	}
+
+	poll(t, s)
+	if got := rec.epochCount(); got != 1 {
+		t.Fatalf("reset hook ran %d times, want 1", got)
+	}
+	expectServed(t, s, 10000, Ready)
+	expectRetained(t, s, 10000)
+	if s.Manifest().Epoch != 2 {
+		t.Fatalf("served epoch %d, want 2", s.Manifest().Epoch)
+	}
+	poll(t, s)
+	if got := rec.epochCount(); got != 1 {
+		t.Fatalf("a second poll ran the reset hook again (%d)", got)
+	}
+}
+
+func TestResetNotifiesOnceWithQueriesRacingThePoll(t *testing.T) {
+	core, abi, s, rec := followerAt15000(t)
+
+	var stop atomic.Bool
+	var queries sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		queries.Add(1)
+		go func(seed int64) {
+			defer queries.Done()
+			rng := rand.New(rand.NewSource(seed))
+			for !stop.Load() {
+				n := uint32(2 + rng.Intn(9998))
+				s.GetBlockByGlob(uint64(n)*10 + 5)
+				if r := s.currentReader(); r != nil {
+					r.RefreshView()
+				}
+			}
+		}(int64(i))
+	}
+	var polls sync.WaitGroup
+	polls.Add(1)
+	go func() {
+		defer polls.Done()
+		for !stop.Load() {
+			if err := s.Poll(); err != nil {
+				t.Errorf("poll: %v", err)
+				return
+			}
+		}
+	}()
+
+	time.Sleep(20 * time.Millisecond)
+	resetTo(t, core, abi, 10000)
+	deadline := time.Now().Add(5 * time.Second)
+	for s.GetHead() != 10000 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond)
+	stop.Store(true)
+	polls.Wait()
+	queries.Wait()
+
+	if got := rec.epochCount(); got != 1 {
+		t.Fatalf("reset hook ran %d times, want 1", got)
+	}
+	poll(t, s)
+	expectServed(t, s, 10000, Ready)
+	expectRetained(t, s, 10000)
+}

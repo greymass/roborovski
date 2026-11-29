@@ -38,6 +38,8 @@ func bindingFault(publisher *publish.Publisher, step publish.Step) {
 		fault.Point("core_binding_written", 0)
 	case publish.StepChainIDCoreWritten:
 		fault.Point("chain_id_core_written", publisher.Manifest().Head)
+	case publish.StepRecoveryPublished:
+		fault.Point("recovery_published", publisher.Manifest().Head)
 	}
 }
 

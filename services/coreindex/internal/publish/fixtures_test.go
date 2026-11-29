@@ -369,6 +369,40 @@ func TestWriteRecoveryFixtures(t *testing.T) {
 		}
 	}
 	emit(t, "refuse-different-chain-ids", split)
+
+	emit(t, "reset-interrupted-before-abi-index", interruptedReset(t))
+}
+
+// interruptedReset is a store reset to block 10000 and killed after the new manifest, with an ABI index longer than a page.
+func interruptedReset(t *testing.T) string {
+	t.Helper()
+	core, abi := roots(t)
+	e := openSpan(t, core, abi)
+	writeFixtureBlocks(t, e, 2, 10000)
+	for n := uint32(10001); n <= 10010; n++ {
+		for c := uint64(0); c < 100; c++ {
+			if err := e.abiW.Write(n, firstContract+c, []byte(fmt.Sprintf(`{"c":%d,"n":%d}`, c, n))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeFixtureBlocks(t, e, n, n)
+	}
+	e.commit(t)
+	e.kill()
+	p, err := Open(Config{CoreRoot: core, ABIRoot: abi, SliceSpan: fixtureSpan, HeadID: headID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.ReleaseLocks()
+	if _, err := p.ResetAfter(10000, func(s ResetStep) error {
+		if s == ResetManifestWritten {
+			return errKilled
+		}
+		return nil
+	}); !errors.Is(err, errKilled) {
+		t.Fatalf("reset returned %v, want the injected kill", err)
+	}
+	return core
 }
 
 // interrupt starts a writer on the store and stops it at step, as a kill between the two binding files would.
