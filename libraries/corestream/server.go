@@ -4,13 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/greymass/roborovski/libraries/logger"
+	"github.com/greymass/roborovski/libraries/server"
 )
 
 type BlockProvider interface {
@@ -74,12 +74,10 @@ func (s *Server) Listen(address string) error {
 	var err error
 
 	if strings.HasSuffix(address, ".sock") {
-		os.Remove(address)
-		listener, err = net.Listen("unix", address)
+		listener, err = server.ListenUnix(address)
 		if err != nil {
 			return err
 		}
-		os.Chmod(address, 0777)
 	} else {
 		listener, err = net.Listen("tcp", address)
 		if err != nil {

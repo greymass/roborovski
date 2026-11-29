@@ -9,13 +9,13 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/greymass/roborovski/libraries/logger"
+	"github.com/greymass/roborovski/libraries/server"
 )
 
 type StreamTCPServer struct {
@@ -52,8 +52,7 @@ func (ts *StreamTCPServer) Listen(address string) error {
 	var err error
 
 	if strings.HasSuffix(address, ".sock") {
-		os.Remove(address)
-		listener, err = net.Listen("unix", address)
+		listener, err = server.ListenUnix(address)
 	} else {
 		listener, err = net.Listen("tcp", address)
 	}

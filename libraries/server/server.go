@@ -3,11 +3,11 @@ package server
 import (
 	"net"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/greymass/roborovski/libraries/encoding"
 	"github.com/greymass/roborovski/libraries/enforce"
+	"github.com/greymass/roborovski/libraries/logger"
 )
 
 type Config struct {
@@ -23,11 +23,10 @@ type Config struct {
 func SocketListen(socket string) net.Listener {
 
 	if strings.HasSuffix(socket, ".sock") {
-		os.Remove(socket)
-		unixListener, err := net.Listen("unix", socket)
-		enforce.ENFORCE(err, "Listen failure (UNIX socket)", socket)
-		err = os.Chmod(socket, 0777)
-		enforce.ENFORCE(err)
+		unixListener, err := ListenUnix(socket)
+		if err != nil {
+			logger.Fatal("Listen failure (UNIX socket): %v", err)
+		}
 		return unixListener
 	} else {
 		tcpListener, err := net.Listen("tcp", socket)
