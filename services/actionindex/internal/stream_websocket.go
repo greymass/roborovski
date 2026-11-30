@@ -321,7 +321,7 @@ func buildWsActionMessage(action StreamedAction, decode bool, abiReader *abicach
 }
 
 func (ws *StreamWebSocketServer) sendAction(ctx context.Context, conn *websocket.Conn, action StreamedAction, decode bool, subSeq uint64) error {
-	return wsjson.Write(ctx, conn, buildWsActionMessage(action, decode, ws.server.abiReader, subSeq))
+	return wsjson.Write(ctx, conn, buildWsActionMessage(action, decode, ws.server.abis.Reader(), subSeq))
 }
 
 func (ws *StreamWebSocketServer) sendCatchupComplete(ctx context.Context, conn *websocket.Conn) error {

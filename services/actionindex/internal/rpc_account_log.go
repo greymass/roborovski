@@ -30,13 +30,13 @@ func HandleAccountLog(
 	store *Store,
 	indexes ActionIndexer,
 	reader corereader.Reader,
-	abiReader *abicache.Reader,
+	abis *abicache.Verified,
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
 	startTime := time.Now()
 
-	q, ok := newAccountQuery(cfg, indexes, reader, abiReader, w, r, "/log", "account_log")
+	q, ok := newAccountQuery(cfg, indexes, reader, abis, w, r, "/log", "account_log")
 	if !ok {
 		return
 	}

@@ -30,6 +30,13 @@ func writeError(w http.ResponseWriter, message string, code int) {
 	server.WriteError(w, code, message)
 }
 
+func decodeUnavailable(abis *abicache.Verified) (string, int) {
+	if abis == nil {
+		return "decode=true requested but ABI data is not available", http.StatusBadRequest
+	}
+	return fmt.Sprintf("decode=true requested but the ABI cache is not served: %v", abis.Err()), http.StatusServiceUnavailable
+}
+
 func buildActionTrace(at chain.ActionTrace, abiReader *abicache.Reader, omitNullFields bool) interface{} {
 	return map[string]interface{}{
 		"action_ordinal":                             at.ActionOrdinal,

@@ -36,7 +36,7 @@ func HandleGetActions(
 	store *Store,
 	indexes ActionIndexer,
 	reader corereader.Reader,
-	abiReader *abicache.Reader,
+	abis *abicache.Verified,
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
@@ -69,8 +69,10 @@ func HandleGetActions(
 		return
 	}
 
+	abiReader := abis.Reader()
 	if req.DecodeExplicit && req.Decode && abiReader == nil {
-		writeError(w, "decode=true requested but ABI data is not available", http.StatusBadRequest)
+		msg, status := decodeUnavailable(abis)
+		writeError(w, msg, status)
 		return
 	}
 

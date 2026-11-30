@@ -289,13 +289,15 @@ func (ts *StreamTCPServer) sendAction(conn net.Conn, action StreamedAction, deco
 	actionData := action.ActionData
 	msgType := MsgTypeActionBatch
 
-	if decode && ts.server.abiReader != nil && len(action.ActionData) > 0 {
-		decoded, err := ts.server.abiReader.Decode(
-			action.Contract, action.Action, action.ActionData, action.BlockNum)
-		if err == nil && decoded != nil {
-			if jsonBytes, err := json.Marshal(decoded); err == nil {
-				actionData = jsonBytes
-				msgType = MsgTypeActionDecoded
+	if decode && len(action.ActionData) > 0 {
+		if abiReader := ts.server.abis.Reader(); abiReader != nil {
+			decoded, err := abiReader.Decode(
+				action.Contract, action.Action, action.ActionData, action.BlockNum)
+			if err == nil && decoded != nil {
+				if jsonBytes, err := json.Marshal(decoded); err == nil {
+					actionData = jsonBytes
+					msgType = MsgTypeActionDecoded
+				}
 			}
 		}
 	}

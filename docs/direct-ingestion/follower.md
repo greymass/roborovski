@@ -73,6 +73,8 @@ actionindex --history-source /data/roborovski/core --abi-source /data/roborovski
 txindex --history-source /data/roborovski/core --abi-source /data/roborovski/core/abis --index-storage /data/roborovski/txindex
 ```
 
+With a local `--history-source`, each consumer decodes actions with the ABI cache at `--abi-source` only while that cache belongs to the store and holds everything its published view commits, the same check coreindex runs, repeated every 100 ms. While the check fails the consumer keeps indexing and returns actions undecoded, actionindex answers an explicit `decode=true` with 503 and the mismatch, and both log a warning naming the path and the mismatch; decoding resumes on the first check that passes. With a `stream://` history source there is no local store to check against, so the consumer decodes with the cache and logs it as unverified; point `--abi-source` at the cache that belongs to the store behind the stream.
+
 They keep following through a cutover in either direction without a restart. Consumers that use only coreindex's HTTP API or corestream need no upgrade.
 
 During a [repair](repair.md), coreindex's head drops to the retained boundary, blocks above it return not found, and coreindex disconnects stream clients. A client that reconnects with a cursor above the new head is refused until the rebuild passes the cursor, then continues without receiving a block twice. Retained history stays readable throughout. Consumers keep what they indexed above the boundary; repair does not rewind them.

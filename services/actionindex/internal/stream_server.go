@@ -14,7 +14,7 @@ type StreamServer struct {
 	broadcaster *ActionBroadcaster
 	indexes     *Indexes
 	reader      corereader.BaseReader
-	abiReader   *abicache.Reader
+	abis        *abicache.Verified
 
 	tcpServer *StreamTCPServer
 	wsServer  *StreamWebSocketServer
@@ -33,7 +33,7 @@ func NewStreamServer(
 	broadcaster *ActionBroadcaster,
 	indexes *Indexes,
 	reader corereader.BaseReader,
-	abiReader *abicache.Reader,
+	abis *abicache.Verified,
 	maxClients int,
 	heartbeatInterval int,
 	maxCatchups int,
@@ -47,7 +47,7 @@ func NewStreamServer(
 		broadcaster:       broadcaster,
 		indexes:           indexes,
 		reader:            reader,
-		abiReader:         abiReader,
+		abis:              abis,
 		maxClients:        maxClients,
 		heartbeatInterval: heartbeatInterval,
 		catchupSem:        catchupSem,

@@ -220,23 +220,18 @@ func main() {
 		logger.Fatal("Failed to start live syncer: %v", err)
 	}
 
-	var abiReader *abicache.Reader
+	var abis *abicache.Verified
 	if cfg.ABIPath != "" {
-		abiReader, err = abicache.NewReader(cfg.ABIPath)
-		if err != nil {
-			logger.Printf("startup", "Warning: Failed to open ABI reader: %v (action decoding disabled)", err)
-		} else {
-			defer abiReader.Close()
-			if isLocalDir(cfg.HistorySource) {
-				if err := abiReader.SetLimit(abicache.ManifestLimit(cfg.HistorySource)); err != nil {
-					logger.Printf("startup", "Warning: Failed to bound ABI reader by the manifest: %v", err)
-				}
-			}
-			logger.Printf("startup", "ABI reader initialized from %s", cfg.ABIPath)
+		coreRoot := ""
+		if isLocalDir(cfg.HistorySource) {
+			coreRoot = cfg.HistorySource
 		}
+		abis = abicache.NewVerified(coreRoot, cfg.ABIPath, logABIState(cfg.ABIPath))
+		abis.Run(100 * time.Millisecond)
+		defer abis.Close()
 	}
 
-	rpcServer := internal.NewRPCServer(idx, reader, abiReader, cfg)
+	rpcServer := internal.NewRPCServer(idx, reader, abis, cfg)
 
 	if cfg.HTTPListen != "none" {
 		tcpListener := server.SocketListen(cfg.HTTPListen)
@@ -291,4 +286,17 @@ func isLocalDir(source string) bool {
 	}
 	fi, err := os.Stat(source)
 	return err == nil && fi.IsDir()
+}
+
+func logABIState(path string) func(abicache.VerifiedState, string) {
+	return func(state abicache.VerifiedState, detail string) {
+		switch state {
+		case abicache.Served:
+			logger.Printf("startup", "ABI cache %s: decoding actions, %s", path, detail)
+		case abicache.ServedUnverified:
+			logger.Printf("warning", "ABI cache %s: decoding actions unverified: %s", path, detail)
+		default:
+			logger.Printf("warning", "ABI cache %s not served, actions are returned undecoded: %s", path, detail)
+		}
+	}
 }

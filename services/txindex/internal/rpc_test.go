@@ -42,13 +42,13 @@ func TestActionToMapAlwaysSetsHexDataWhenDecodeFails(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r, err := abicache.NewReader(dir)
-	if err != nil {
-		t.Fatal(err)
+	abis := abicache.NewVerified("", dir, nil)
+	defer abis.Close()
+	if abis.Reader() == nil {
+		t.Fatalf("empty cache not served: %v", abis.Err())
 	}
-	defer r.Close()
 
-	s := &RPCServer{abiReader: r}
+	s := &RPCServer{abis: abis}
 	trace := noopTrace()
 	trace.Act.Data = "deadbeef"
 	actMap := s.actionToMap(trace, 100)["act"].(map[string]any)

@@ -37,7 +37,7 @@ func writeActionLookupError(w http.ResponseWriter, code, message string, status 
 	})
 }
 
-func HandleAction(cfg *Config, reader corereader.Reader, abiReader *abicache.Reader, w http.ResponseWriter, r *http.Request) {
+func HandleAction(cfg *Config, reader corereader.Reader, abis *abicache.Verified, w http.ResponseWriter, r *http.Request) {
 	seqStr := strings.TrimPrefix(r.URL.Path, "/action/")
 	if seqStr == "" || strings.Contains(seqStr, "/") {
 		writeActionLookupError(w, "missing_seq", "sequence number required in path", http.StatusBadRequest)
@@ -77,7 +77,7 @@ func HandleAction(cfg *Config, reader corereader.Reader, abiReader *abicache.Rea
 
 	var effectiveAbiReader *abicache.Reader
 	if decode {
-		effectiveAbiReader = abiReader
+		effectiveAbiReader = abis.Reader()
 	}
 
 	resp := ActionLookupResponse{

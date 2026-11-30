@@ -313,16 +313,14 @@ func main() {
 		}
 	}
 
-	var abiReader *abicache.Reader
+	var abis *abicache.Verified
 	if cfg.ABISource != "" {
-		abiReader, err = abicache.NewReader(cfg.ABISource)
-		if err != nil {
-			logger.Warning("Failed to create ABI reader: %v", err)
-		} else if isLocalDir(cfg.HistorySource) {
-			if err := abiReader.SetLimit(abicache.ManifestLimit(cfg.HistorySource)); err != nil {
-				logger.Warning("Failed to bound ABI reader by the manifest: %v", err)
-			}
+		coreRoot := ""
+		if isLocalDir(cfg.HistorySource) {
+			coreRoot = cfg.HistorySource
 		}
+		abis = abicache.NewVerified(coreRoot, cfg.ABISource, logABIState(cfg.ABISource))
+		abis.Run(100 * time.Millisecond)
 	}
 
 	libNum, headNum, err := indexes.GetProperties()
@@ -336,7 +334,7 @@ func main() {
 
 	rpcMux := http.NewServeMux()
 	rpcMux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		handleRPC(cfg, store, indexes, queryReader, abiReader, w, r)
+		handleRPC(cfg, store, indexes, queryReader, abis, w, r)
 	})
 	httpServer := &http.Server{Handler: rpcMux}
 
@@ -388,7 +386,7 @@ func main() {
 				broadcaster,
 				indexes,
 				baseReader,
-				abiReader,
+				abis,
 				cfg.StreamMaxClients,
 				cfg.StreamHeartbeatInterval,
 				cfg.StreamMaxCatchups,
@@ -450,6 +448,8 @@ func main() {
 		broadcaster.Close()
 	}
 
+	abis.Close()
+
 	logger.Printf("startup", "Closing indexes...")
 	if err := indexes.Close(); err != nil {
 		logger.Printf("startup", "Error closing indexes: %v", err)
@@ -465,7 +465,7 @@ func handleRPC(
 	store *internal.Store,
 	indexes internal.ActionIndexer,
 	reader corereader.Reader,
-	abiReader *abicache.Reader,
+	abis *abicache.Verified,
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
@@ -487,17 +487,17 @@ func handleRPC(
 	case path == "/openapi.json" || path == "/openapi.yaml":
 		internal.HandleOpenAPI(cfg.DebugEndpoints, w, r)
 	case path == "/v1/history/get_actions":
-		internal.HandleGetActions(cfg, store, indexes, reader, abiReader, w, r)
+		internal.HandleGetActions(cfg, store, indexes, reader, abis, w, r)
 	case strings.HasPrefix(path, "/account/") && strings.HasSuffix(path, "/activity"):
-		internal.HandleAccountActivity(cfg, store, indexes, reader, abiReader, w, r)
+		internal.HandleAccountActivity(cfg, store, indexes, reader, abis, w, r)
 	case strings.HasPrefix(path, "/account/") && strings.HasSuffix(path, "/usage"):
-		internal.HandleAccountUsage(cfg, store, indexes, reader, abiReader, w, r)
+		internal.HandleAccountUsage(cfg, store, indexes, reader, abis, w, r)
 	case strings.HasPrefix(path, "/account/") && strings.HasSuffix(path, "/log"):
-		internal.HandleAccountLog(cfg, store, indexes, reader, abiReader, w, r)
+		internal.HandleAccountLog(cfg, store, indexes, reader, abis, w, r)
 	case strings.HasPrefix(path, "/account/") && strings.HasSuffix(path, "/stats"):
 		internal.HandleAccountStats(indexes, w, r)
 	case strings.HasPrefix(path, "/action/"):
-		internal.HandleAction(cfg, reader, abiReader, w, r)
+		internal.HandleAction(cfg, reader, abis, w, r)
 	case strings.HasPrefix(path, "/debug/"):
 		if !cfg.DebugEndpoints {
 			http.Error(w, "debug endpoints not enabled (use --debug-endpoints)", http.StatusNotFound)
@@ -588,4 +588,17 @@ func isLocalDir(source string) bool {
 	}
 	fi, err := os.Stat(source)
 	return err == nil && fi.IsDir()
+}
+
+func logABIState(path string) func(abicache.VerifiedState, string) {
+	return func(state abicache.VerifiedState, detail string) {
+		switch state {
+		case abicache.Served:
+			logger.Printf("startup", "ABI cache %s: decoding actions, %s", path, detail)
+		case abicache.ServedUnverified:
+			logger.Printf("warning", "ABI cache %s: decoding actions unverified: %s", path, detail)
+		default:
+			logger.Printf("warning", "ABI cache %s not served, actions are returned undecoded: %s", path, detail)
+		}
+	}
 }

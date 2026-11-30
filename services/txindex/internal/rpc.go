@@ -14,26 +14,26 @@ import (
 	"github.com/greymass/go-eosio/pkg/base58"
 	antelope "github.com/greymass/go-eosio/pkg/chain"
 	"github.com/greymass/roborovski/libraries/abicache"
-	"github.com/greymass/roborovski/libraries/corereader"
 	"github.com/greymass/roborovski/libraries/chain"
+	"github.com/greymass/roborovski/libraries/corereader"
 	"github.com/greymass/roborovski/libraries/logger"
 	"github.com/greymass/roborovski/libraries/querytrace"
 	"github.com/greymass/roborovski/libraries/server"
 )
 
 type RPCServer struct {
-	idx       *TrxIndex
-	reader    corereader.Reader
-	abiReader *abicache.Reader
-	config    *Config
+	idx    *TrxIndex
+	reader corereader.Reader
+	abis   *abicache.Verified
+	config *Config
 }
 
-func NewRPCServer(idx *TrxIndex, reader corereader.Reader, abiReader *abicache.Reader, config *Config) *RPCServer {
+func NewRPCServer(idx *TrxIndex, reader corereader.Reader, abis *abicache.Verified, config *Config) *RPCServer {
 	return &RPCServer{
-		idx:       idx,
-		reader:    reader,
-		abiReader: abiReader,
-		config:    config,
+		idx:    idx,
+		reader: reader,
+		abis:   abis,
+		config: config,
 	}
 }
 
@@ -219,10 +219,10 @@ func (s *RPCServer) actionToMap(action chain.ActionTrace, blockNum uint32) map[s
 		"hex_data": action.Act.Data,
 	}
 
-	if s.abiReader != nil {
+	if abiReader := s.abis.Reader(); abiReader != nil {
 		contractNum := chain.StringToName(action.Act.Account)
 		actionNum := chain.StringToName(action.Act.Name)
-		decoded, err := s.abiReader.DecodeHex(contractNum, actionNum, action.Act.Data, blockNum)
+		decoded, err := abiReader.DecodeHex(contractNum, actionNum, action.Act.Data, blockNum)
 		if err == nil {
 			actMap["data"] = convertLargeIntsToStrings(decoded)
 		} else {
@@ -450,10 +450,10 @@ func (s *RPCServer) buildTrxField(txData *corereader.TransactionData, actions []
 			"hex_data": action.Act.Data,
 		}
 
-		if s.abiReader != nil {
+		if abiReader := s.abis.Reader(); abiReader != nil {
 			contractNum := chain.StringToName(action.Act.Account)
 			actionNum := chain.StringToName(action.Act.Name)
-			decoded, err := s.abiReader.DecodeHex(contractNum, actionNum, action.Act.Data, blockNum)
+			decoded, err := abiReader.DecodeHex(contractNum, actionNum, action.Act.Data, blockNum)
 			if err == nil {
 				actMap["data"] = convertLargeIntsToStrings(decoded)
 			} else {

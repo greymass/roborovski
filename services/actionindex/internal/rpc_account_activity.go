@@ -53,13 +53,13 @@ func HandleAccountActivity(
 	store *Store,
 	indexes ActionIndexer,
 	reader corereader.Reader,
-	abiReader *abicache.Reader,
+	abis *abicache.Verified,
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
 	startTime := time.Now()
 
-	q, ok := newAccountQuery(cfg, indexes, reader, abiReader, w, r, "/activity", "account_activity")
+	q, ok := newAccountQuery(cfg, indexes, reader, abis, w, r, "/activity", "account_activity")
 	if !ok {
 		return
 	}

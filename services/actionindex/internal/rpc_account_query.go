@@ -37,7 +37,7 @@ func newAccountQuery(
 	cfg *Config,
 	indexes ActionIndexer,
 	reader corereader.Reader,
-	abiReader *abicache.Reader,
+	abis *abicache.Verified,
 	w http.ResponseWriter,
 	r *http.Request,
 	suffix string,
@@ -79,8 +79,10 @@ func newAccountQuery(
 		return nil, false
 	}
 
+	abiReader := abis.Reader()
 	if req.decodeExplicit && req.Decode && abiReader == nil {
-		writeAccountActivityError(w, "decode_unavailable", "decode=true requested but ABI data is not available", http.StatusBadRequest)
+		msg, status := decodeUnavailable(abis)
+		writeAccountActivityError(w, "decode_unavailable", msg, status)
 		return nil, false
 	}
 
