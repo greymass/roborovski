@@ -64,7 +64,7 @@ func runFollower(cfg *Config, serverConfig *server.Config) {
 	defer store.Close()
 	abis := store.FollowABI(abiPath)
 
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	httpMux := rpcMux(func(w http.ResponseWriter, r *http.Request) {
 		doHandleRPC(serverConfig, store, abis.Reader(), w, r)
 	})
 	var httpListeners []string
@@ -75,7 +75,7 @@ func runFollower(cfg *Config, serverConfig *server.Config) {
 		listener := server.SocketListen(addr)
 		httpListeners = append(httpListeners, addr)
 		go func(a string) {
-			if err := http.Serve(listener, nil); err != nil {
+			if err := http.Serve(listener, httpMux); err != nil {
 				logger.Printf("http", "HTTP server on %s: %v", a, err)
 			}
 		}(addr)
@@ -95,6 +95,7 @@ func runFollower(cfg *Config, serverConfig *server.Config) {
 		}()
 		logger.Printf("http", "Metrics server listening on %s", cfg.MetricsListen)
 	}
+	startPprof(cfg.PprofPort)
 
 	var streamServer *corestream.Server
 	if cfg.StreamEnabled {

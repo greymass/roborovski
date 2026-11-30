@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	_ "net/http/pprof"
 	"os"
 	"os/signal"
 	"path"
@@ -2216,7 +2215,7 @@ func main() {
 	if cfg.Profile {
 		// Enable block profiling for pprof endpoint
 		profiler.EnableBlockProfiling()
-		logger.Println("debug-profiling", "Block profiling enabled (access via /debug/pprof/block endpoint)")
+		logger.Println("debug-profiling", "Block profiling enabled (read /debug/pprof/block through --pprof-port)")
 
 		// Start periodic profiling
 		profiler.Start(profiler.Config{
@@ -2392,7 +2391,7 @@ func main() {
 
 	// Start HTTP API servers (allows queries during sync)
 	// Use "none" or empty string to disable a listener
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	httpMux := rpcMux(func(w http.ResponseWriter, r *http.Request) {
 		doHandleRPC(serverConfig, store, abiReader, w, r)
 	})
 
@@ -2401,7 +2400,7 @@ func main() {
 		listener := server.SocketListen(cfg.HTTPListen)
 		httpListeners = append(httpListeners, cfg.HTTPListen)
 		go func() {
-			if err := http.Serve(listener, nil); err != nil {
+			if err := http.Serve(listener, httpMux); err != nil {
 				logger.Printf("http", "TCP server error: %v", err)
 			}
 		}()
@@ -2410,7 +2409,7 @@ func main() {
 		listener := server.SocketListen(cfg.HTTPSocket)
 		httpListeners = append(httpListeners, cfg.HTTPSocket)
 		go func() {
-			if err := http.Serve(listener, nil); err != nil {
+			if err := http.Serve(listener, httpMux); err != nil {
 				logger.Printf("http", "Socket server error: %v", err)
 			}
 		}()
@@ -2433,9 +2432,7 @@ func main() {
 		logger.Printf("http", "Metrics server listening on %s", cfg.MetricsListen)
 	}
 
-	if cfg.Profile {
-		logger.Println("http", "Profiling: /debug/pprof/profile, /debug/pprof/heap, /debug/pprof/goroutine")
-	}
+	startPprof(cfg.PprofPort)
 
 	// Start streaming API servers if enabled
 	// Use "none" or empty string to disable a listener

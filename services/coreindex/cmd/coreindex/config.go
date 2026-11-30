@@ -22,7 +22,7 @@ type Config struct {
 	Zstd             bool   `help:"Enable zstd compression"`
 	ZstdLevel        int    `name:"zstd-level" default:"3" help:"Zstd compression level (1=fast, 3=balanced, 9=best)"`
 	Verify           bool   `help:"Rebuild all glob indexes and report invalid slices, then exit"`
-	PprofPort        string `name:"pprof-port" help:"Port for pprof debugging endpoint"`
+	PprofPort        string `name:"pprof-port" help:"Serve pprof on localhost at this port; empty or none disables it"`
 	Profile          bool   `help:"Enable periodic CPU profiling"`
 	ProfileInterval  int    `name:"profile-interval" default:"60" help:"Profile logging interval in seconds"`
 	Prefetchers      int    `default:"4" help:"Parallel prefetch goroutines for reading trace files"`
