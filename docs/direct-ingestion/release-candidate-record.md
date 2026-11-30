@@ -41,8 +41,8 @@ For each host that ran a gate, live run or rehearsal:
 
 ## Parity
 
-- Jungle4 comparison with trace-ingestion history: <report link, per-case counts, differences and their causes>
-- Vaulta corpus and heavy-block replays: <report link, per-case counts>
+- Jungle4 comparison with trace-ingestion history: <report link, requested window, `blocks_requested` and `blocks_compared` (equal), per-case counts, differences and their causes>
+- Vaulta corpus and heavy-block replays: <report link, requested window, `blocks_requested` and `blocks_compared` (equal), per-case counts>
 
 ## Live runs
 

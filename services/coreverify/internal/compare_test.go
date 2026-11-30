@@ -138,8 +138,11 @@ func TestCompareIdenticalStores(t *testing.T) {
 	if report.TotalDifferences != 0 || report.Status != "passed" {
 		t.Fatalf("expected no differences, got %v: %+v", report.Differences, report.Issues)
 	}
-	if report.StartBlock != 1 || report.EndBlock != 30000 {
-		t.Errorf("range = %d-%d, want 1-30000", report.StartBlock, report.EndBlock)
+	if report.StartBlock != 2 || report.EndBlock != 30000 {
+		t.Errorf("range = %d-%d, want 2-30000", report.StartBlock, report.EndBlock)
+	}
+	if report.BlocksRequested != 29999 || report.BlocksPresentStore != 29999 || report.BlocksPresentCompare != 29999 {
+		t.Errorf("requested %d, present %d and %d, want 29999 each", report.BlocksRequested, report.BlocksPresentStore, report.BlocksPresentCompare)
 	}
 	if report.SlicesCompared != 3 || report.BlocksCompared != 29999 {
 		t.Errorf("compared %d slices and %d blocks, want 3 and 29999", report.SlicesCompared, report.BlocksCompared)

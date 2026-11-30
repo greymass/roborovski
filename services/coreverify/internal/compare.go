@@ -47,7 +47,11 @@ const (
 	DiffABIEntryMissing    = "ABI_ENTRY_MISSING"
 	DiffABIContentMismatch = "ABI_CONTENT_MISMATCH"
 	DiffABIDataError       = "ABI_DATA_ERROR"
+	DiffCoverageHole       = "COVERAGE_HOLE"
+	DiffCoverageIncomplete = "COVERAGE_INCOMPLETE"
 )
+
+const genesisBlock = 1
 
 const (
 	CaseBlocks              = "blocks"
@@ -107,36 +111,39 @@ type ABIEntryInfo struct {
 }
 
 type CompareReport struct {
-	Version            string            `json:"version"`
-	Mode               string            `json:"mode"`
-	StorePath          string            `json:"store_path"`
-	ComparePath        string            `json:"compare_path"`
-	ABIPath            string            `json:"abi_path,omitempty"`
-	CompareABIPath     string            `json:"compare_abi_path,omitempty"`
-	StartBlock         uint32            `json:"start_block"`
-	EndBlock           uint32            `json:"end_block"`
-	Timestamp          time.Time         `json:"timestamp"`
-	Status             string            `json:"status"`
-	SlicesCompared     int               `json:"slices_compared"`
-	BlocksCompared     int               `json:"blocks_compared"`
-	TrxCompared        int               `json:"transactions_compared"`
-	ActionsCompared    int               `json:"actions_compared"`
-	ABIEntriesCompared int               `json:"abi_entries_compared"`
-	Differences        map[string]int    `json:"differences"`
-	TotalDifferences   int               `json:"total_differences"`
-	IgnoreElapsed      bool              `json:"ignore_elapsed,omitempty"`
-	ElapsedDiffs       int               `json:"elapsed_differences,omitempty"`
-	StaleEmptyData     bool              `json:"stale_empty_data,omitempty"`
-	StaleEmptyActions  map[string]int    `json:"stale_empty_data_actions,omitempty"`
-	StaleEmptyBlocks   int               `json:"stale_empty_data_blocks,omitempty"`
-	StaleEmptySamples  []uint32          `json:"stale_empty_data_samples,omitempty"`
-	StaleLayoutBlocks  int               `json:"stale_data_layout_blocks,omitempty"`
-	OpenTailSlices     int               `json:"open_tail_slices,omitempty"`
-	Cases              map[string]int    `json:"cases"`
-	SnapshotABIEntries []ABIEntryInfo    `json:"snapshot_abi_entries,omitempty"`
-	Issues             []ValidationIssue `json:"issues"`
-	IssuesTruncated    bool              `json:"issues_truncated,omitempty"`
-	DurationSeconds    float64           `json:"duration_seconds"`
+	Version              string            `json:"version"`
+	Mode                 string            `json:"mode"`
+	StorePath            string            `json:"store_path"`
+	ComparePath          string            `json:"compare_path"`
+	ABIPath              string            `json:"abi_path,omitempty"`
+	CompareABIPath       string            `json:"compare_abi_path,omitempty"`
+	StartBlock           uint32            `json:"start_block"`
+	EndBlock             uint32            `json:"end_block"`
+	Timestamp            time.Time         `json:"timestamp"`
+	Status               string            `json:"status"`
+	SlicesCompared       int               `json:"slices_compared"`
+	BlocksRequested      int               `json:"blocks_requested"`
+	BlocksPresentStore   int               `json:"blocks_present_store"`
+	BlocksPresentCompare int               `json:"blocks_present_compare"`
+	BlocksCompared       int               `json:"blocks_compared"`
+	TrxCompared          int               `json:"transactions_compared"`
+	ActionsCompared      int               `json:"actions_compared"`
+	ABIEntriesCompared   int               `json:"abi_entries_compared"`
+	Differences          map[string]int    `json:"differences"`
+	TotalDifferences     int               `json:"total_differences"`
+	IgnoreElapsed        bool              `json:"ignore_elapsed,omitempty"`
+	ElapsedDiffs         int               `json:"elapsed_differences,omitempty"`
+	StaleEmptyData       bool              `json:"stale_empty_data,omitempty"`
+	StaleEmptyActions    map[string]int    `json:"stale_empty_data_actions,omitempty"`
+	StaleEmptyBlocks     int               `json:"stale_empty_data_blocks,omitempty"`
+	StaleEmptySamples    []uint32          `json:"stale_empty_data_samples,omitempty"`
+	StaleLayoutBlocks    int               `json:"stale_data_layout_blocks,omitempty"`
+	OpenTailSlices       int               `json:"open_tail_slices,omitempty"`
+	Cases                map[string]int    `json:"cases"`
+	SnapshotABIEntries   []ABIEntryInfo    `json:"snapshot_abi_entries,omitempty"`
+	Issues               []ValidationIssue `json:"issues"`
+	IssuesTruncated      bool              `json:"issues_truncated,omitempty"`
+	DurationSeconds      float64           `json:"duration_seconds"`
 }
 
 type Comparer struct {
@@ -203,7 +210,9 @@ func (c *Comparer) Compare() (*CompareReport, error) {
 
 	start, end := c.cfg.StartBlock, c.cfg.EndBlock
 	if start == 0 {
-		start = slicesA[0].start
+		if start, err = firstBlock(c.cfg.StorePath, slicesA); err != nil {
+			return nil, err
+		}
 	}
 	if end == 0 {
 		last := slicesA[len(slicesA)-1]
@@ -217,6 +226,11 @@ func (c *Comparer) Compare() (*CompareReport, error) {
 		return nil, fmt.Errorf("end block %d is before start block %d", end, start)
 	}
 	c.report.StartBlock, c.report.EndBlock = start, end
+	lo := max(start, genesisBlock+1)
+	if end < lo {
+		return nil, fmt.Errorf("blocks %d-%d request only the genesis block, which core storage never holds", start, end)
+	}
+	c.report.BlocksRequested = int(end - lo + 1)
 
 	if c.slicesJSONA, err = loadSlicesJSON(c.cfg.StorePath); err != nil {
 		return nil, fmt.Errorf("store slices.json: %w", err)
@@ -239,8 +253,19 @@ func (c *Comparer) Compare() (*CompareReport, error) {
 		logger.Printf("info", "Compare: %s against %s, blocks %d-%d", c.cfg.StorePath, c.cfg.ComparePath, start, end)
 	}
 
-	for _, pair := range pairSlices(slicesA, slicesB, start, end) {
-		c.compareSlice(pair, start, end)
+	next := lo
+	for _, pair := range pairSlices(slicesA, slicesB, lo, end) {
+		if pair.start > next {
+			c.hole(next, pair.start-1)
+		}
+		c.compareSlice(pair, lo, end)
+		next = max(next, pair.max+1)
+	}
+	if next <= end {
+		c.hole(next, end)
+	}
+	if c.report.BlocksPresentStore == 0 && c.report.BlocksPresentCompare == 0 {
+		return nil, fmt.Errorf("blocks %d-%d hold no block of either store", lo, end)
 	}
 
 	if c.cfg.ABIPath != "" {
@@ -249,6 +274,9 @@ func (c *Comparer) Compare() (*CompareReport, error) {
 		}
 	}
 
+	if c.report.BlocksCompared != c.report.BlocksRequested && len(c.report.Differences) == 0 {
+		c.diff(DiffCoverageIncomplete, ValidationIssue{BlockNum: lo, Message: fmt.Sprintf("%d blocks requested but %d compared", c.report.BlocksRequested, c.report.BlocksCompared)})
+	}
 	for _, n := range c.report.Differences {
 		c.report.TotalDifferences += n
 	}
@@ -261,9 +289,13 @@ func (c *Comparer) Compare() (*CompareReport, error) {
 }
 
 func (c *Comparer) diff(kind string, issue ValidationIssue) {
+	c.diffN(kind, 1, issue)
+}
+
+func (c *Comparer) diffN(kind string, n int, issue ValidationIssue) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.report.Differences[kind]++
+	c.report.Differences[kind] += n
 	if len(c.report.Issues) >= maxReportedIssues {
 		c.report.IssuesTruncated = true
 		return
@@ -271,6 +303,23 @@ func (c *Comparer) diff(kind string, issue ValidationIssue) {
 	issue.Severity = "ERROR"
 	issue.Type = kind
 	c.report.Issues = append(c.report.Issues, issue)
+}
+
+func (c *Comparer) hole(from, to uint32) {
+	c.diffN(DiffCoverageHole, int(to-from+1), ValidationIssue{SliceNum: (from - 1) / 10000, BlockNum: from, Message: fmt.Sprintf("blocks %d-%d are missing from both stores", from, to)})
+}
+
+func firstBlock(root string, slices []sliceDir) (uint32, error) {
+	for _, s := range slices {
+		idx, err := LoadBlockIndex(filepath.Join(root, s.name, "blocks.index"))
+		if err != nil {
+			return 0, fmt.Errorf("cannot find first block of %s: %w", s.name, err)
+		}
+		if entries := idx.GetAllEntries(); len(entries) > 0 {
+			return entries[0].BlockNum, nil
+		}
+	}
+	return 0, fmt.Errorf("no blocks found in %s", root)
 }
 
 func (c *Comparer) addCases(counts map[string]int) {
@@ -440,12 +489,27 @@ func verifySHA256(dir string) (bool, string, error) {
 
 func (c *Comparer) compareSlice(p slicePair, start, end uint32) {
 	sliceNum := (p.start - 1) / 10000
+	lo, hi := max(p.start, start), min(p.max, end)
 	if !p.inA || !p.inB {
-		store := "compare"
+		store, root := "compare", c.cfg.StorePath
 		if !p.inA {
-			store = "store"
+			store, root = "store", c.cfg.ComparePath
 		}
 		c.diff(DiffSliceMissing, ValidationIssue{SliceNum: sliceNum, File: p.name, Message: fmt.Sprintf("slice %s is missing from the %s", p.name, store)})
+		idx, err := LoadBlockIndex(filepath.Join(root, p.name, "blocks.index"))
+		if err != nil {
+			c.diff(DiffReadError, ValidationIssue{SliceNum: sliceNum, File: p.name, Message: err.Error()})
+			return
+		}
+		entries := make(map[uint32]BlockIndexEntry, idx.Count())
+		for _, e := range idx.GetAllEntries() {
+			entries[e.BlockNum] = e
+		}
+		if p.inA {
+			c.coverage(sliceNum, lo, hi, entries, nil, false)
+		} else {
+			c.coverage(sliceNum, lo, hi, nil, entries, false)
+		}
 		return
 	}
 
@@ -511,28 +575,7 @@ func (c *Comparer) compareSlice(p slicePair, start, end uint32) {
 		}
 	}
 
-	lo, hi := max(p.start, start), min(p.max, end)
-	var common []uint32
-	for b64 := uint64(lo); b64 <= uint64(hi); b64++ {
-		bn := uint32(b64)
-		ea, okA := a.entries[bn]
-		eb, okB := b.entries[bn]
-		switch {
-		case !okA && !okB:
-			continue
-		case okA != okB:
-			store := "compare"
-			if !okA {
-				store = "store"
-			}
-			c.diff(DiffBlockMissing, ValidationIssue{SliceNum: sliceNum, BlockNum: bn, File: "blocks.index", Message: fmt.Sprintf("block %d is missing from the %s", bn, store)})
-			continue
-		}
-		if ea.GlobMin != eb.GlobMin || ea.GlobMax != eb.GlobMax {
-			c.diff(DiffIndexMismatch, ValidationIssue{SliceNum: sliceNum, BlockNum: bn, File: "blocks.index", Message: fmt.Sprintf("glob range store=%d-%d compare=%d-%d", ea.GlobMin, ea.GlobMax, eb.GlobMin, eb.GlobMax)})
-		}
-		common = append(common, bn)
-	}
+	common := c.coverage(sliceNum, lo, hi, a.entries, b.entries, true)
 
 	work := make(chan []uint32)
 	var wg sync.WaitGroup
@@ -550,6 +593,56 @@ func (c *Comparer) compareSlice(p slicePair, start, end uint32) {
 	}
 	close(work)
 	wg.Wait()
+}
+
+func (c *Comparer) coverage(sliceNum, lo, hi uint32, a, b map[uint32]BlockIndexEntry, perBlock bool) []uint32 {
+	var common []uint32
+	presentA, presentB := 0, 0
+	var holeFrom uint32
+	inHole := false
+	for b64 := uint64(lo); b64 <= uint64(hi); b64++ {
+		bn := uint32(b64)
+		ea, okA := a[bn]
+		eb, okB := b[bn]
+		if okA {
+			presentA++
+		}
+		if okB {
+			presentB++
+		}
+		if !okA && !okB {
+			if !inHole {
+				holeFrom, inHole = bn, true
+			}
+			continue
+		}
+		if inHole {
+			c.hole(holeFrom, bn-1)
+			inHole = false
+		}
+		switch {
+		case !perBlock:
+		case okA != okB:
+			store := "compare"
+			if !okA {
+				store = "store"
+			}
+			c.diff(DiffBlockMissing, ValidationIssue{SliceNum: sliceNum, BlockNum: bn, File: "blocks.index", Message: fmt.Sprintf("block %d is missing from the %s", bn, store)})
+		default:
+			if ea.GlobMin != eb.GlobMin || ea.GlobMax != eb.GlobMax {
+				c.diff(DiffIndexMismatch, ValidationIssue{SliceNum: sliceNum, BlockNum: bn, File: "blocks.index", Message: fmt.Sprintf("glob range store=%d-%d compare=%d-%d", ea.GlobMin, ea.GlobMax, eb.GlobMin, eb.GlobMax)})
+			}
+			common = append(common, bn)
+		}
+	}
+	if inHole {
+		c.hole(holeFrom, hi)
+	}
+	c.mu.Lock()
+	c.report.BlocksPresentStore += presentA
+	c.report.BlocksPresentCompare += presentB
+	c.mu.Unlock()
+	return common
 }
 
 func splitRuns(blocks []uint32, batch int) [][]uint32 {
@@ -1169,8 +1262,10 @@ func (c *Comparer) PrintReport(report *CompareReport) {
 	for _, k := range kinds {
 		logger.Printf("summary", "Difference %s: %d", k, report.Differences[k])
 	}
-	logger.Printf("summary", "Blocks %d-%d: %d slices, %d blocks, %d transactions, %d actions, %d ABI entries compared",
-		report.StartBlock, report.EndBlock, report.SlicesCompared, report.BlocksCompared, report.TrxCompared, report.ActionsCompared, report.ABIEntriesCompared)
+	logger.Printf("summary", "Blocks %d-%d: %d requested, %d in the store, %d in the compare store",
+		report.StartBlock, report.EndBlock, report.BlocksRequested, report.BlocksPresentStore, report.BlocksPresentCompare)
+	logger.Printf("summary", "Compared: %d slices, %d blocks, %d transactions, %d actions, %d ABI entries",
+		report.SlicesCompared, report.BlocksCompared, report.TrxCompared, report.ActionsCompared, report.ABIEntriesCompared)
 	if report.IgnoreElapsed {
 		logger.Printf("summary", "Elapsed excluded: %d action records differ only in elapsed", report.ElapsedDiffs)
 	}

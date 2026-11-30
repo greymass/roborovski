@@ -52,7 +52,7 @@ func main() {
 	comparePath := flag.String("compare-path", "", "Compare --data-path against this second store instead of validating")
 	abiPath := flag.String("abi-path", "", "ABI cache beside --data-path (compare mode)")
 	compareABIPath := flag.String("compare-abi-path", "", "ABI cache beside --compare-path (compare mode)")
-	startBlock := flag.Uint("start-block", 0, "First block to compare (0 = first block of --data-path)")
+	startBlock := flag.Uint("start-block", 0, "First block to compare (0 = first block stored in --data-path); block 1, the genesis block, is never stored or required")
 	endBlock := flag.Uint("end-block", 0, "Last block to compare (0 = last block of --data-path)")
 	ignoreElapsed := flag.Bool("ignore-elapsed", false, "Compare mode: exclude each action's measured execution time, which differs between any two executions of a block")
 	staleEmptyData := flag.Bool("stale-empty-data", false, "Compare mode: accept an action whose --data-path data is stale where the compare store's is empty, and a block whose data table differs only in unused or reordered entries, as trace ingestion's decoder wrote them, and count each separately")
