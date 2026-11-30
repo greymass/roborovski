@@ -21,10 +21,12 @@ import (
 )
 
 type fakeChain struct {
-	mu       sync.Mutex
-	rows     []recentRow
-	served   uint32
-	withhold map[uint32]bool
+	mu        sync.Mutex
+	rows      []recentRow
+	served    uint32
+	withhold  map[uint32]bool
+	startedUs int64
+	infoFails int
 }
 
 func (f *fakeChain) commit(n uint32, notifiedUs int64) {
@@ -62,7 +64,12 @@ func (f *fakeChain) handler() http.Handler {
 	mux.HandleFunc("/v1/history/get_info", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		fmt.Fprintf(w, `{"head_block_num":%d}`, f.served)
+		if f.infoFails > 0 {
+			f.infoFails--
+			http.Error(w, "busy", http.StatusInternalServerError)
+			return
+		}
+		fmt.Fprintf(w, `{"head_block_num":%d,"started_at_us":%d}`, f.served, f.startedUs)
 	})
 	mux.HandleFunc("/v1/history/get_block_binary", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -228,7 +235,7 @@ func TestLiveProbeReadsSetabiClear(t *testing.T) {
 		{ReceiverUint64: alice, ContractUint64: eosio, ActionUint64: chain.StringToName("setabi"), DataIndex: 0},
 	}}
 	raw.SetActionData(data, []uint32{0}, []uint32{uint32(len(data))})
-	p.decoded(&raw, nil)
+	p.decoded(&raw, 0)
 	b := p.blocks[10]
 	if !b.decoded || b.actions != 2 || len(b.abiExpect) != 1 {
 		t.Fatalf("decoded %v actions %d expectations %d", b.decoded, b.actions, len(b.abiExpect))

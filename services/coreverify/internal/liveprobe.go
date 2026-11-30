@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -32,30 +33,37 @@ const (
 	ClassBehind       = "behind"
 	ClassAfterRestart = "after_restart"
 
-	StatusOnTime  = "on_time"
-	StatusLate    = "late"
-	StatusMissing = "missing"
-	StatusNoT0    = "no_writer_record"
+	StatusOnTime      = "on_time"
+	StatusLate        = "late"
+	StatusMissing     = "missing"
+	StatusNoT0        = "no_writer_record"
+	StatusUndecodable = "undecodable_setabi"
 
-	targetFraction = 0.99
+	PathQualified    = "qualified"
+	PathFailed       = "failed"
+	PathInsufficient = "insufficient"
+
+	targetFraction         = 0.99
+	defaultMinObservations = 100
 )
 
 var probePaths = []string{PathLocal, PathHTTP, PathABI, PathStream}
 
 type ProbeConfig struct {
-	WriterURL     string
-	NodeosURL     string
-	DataPath      string
-	CoreindexURL  string
-	StreamAddress string
-	RecordsPath   string
-	Duration      time.Duration
-	PollInterval  time.Duration
-	LateAfter     time.Duration
-	MissingAfter  time.Duration
-	BehindAfter   time.Duration
-	RestartGrace  time.Duration
-	OutputJSON    bool
+	WriterURL       string
+	NodeosURL       string
+	DataPath        string
+	CoreindexURL    string
+	StreamAddress   string
+	RecordsPath     string
+	Duration        time.Duration
+	PollInterval    time.Duration
+	LateAfter       time.Duration
+	MissingAfter    time.Duration
+	BehindAfter     time.Duration
+	RestartGrace    time.Duration
+	MinObservations int
+	OutputJSON      bool
 }
 
 type ProbeRecord struct {
@@ -93,11 +101,14 @@ type HourStats struct {
 }
 
 type PathReport struct {
-	Classes    map[string]*ClassStats `json:"classes"`
-	WorstHour  *HourStats             `json:"worst_hour,omitempty"`
-	PollErrors int                    `json:"poll_errors"`
-	Late       []ProbeRecord          `json:"late"`
-	hours      map[int]*ClassStats
+	Status      string                 `json:"status"`
+	Eligible    int                    `json:"eligible"`
+	Undecodable int                    `json:"undecodable_setabi"`
+	Classes     map[string]*ClassStats `json:"classes"`
+	WorstHour   *HourStats             `json:"worst_hour,omitempty"`
+	PollErrors  int                    `json:"poll_errors"`
+	Late        []ProbeRecord          `json:"late"`
+	hours       map[int]*ClassStats
 }
 
 type ProbeReport struct {
@@ -113,6 +124,8 @@ type ProbeReport struct {
 	Transactions    int                    `json:"transactions"`
 	SetabiBlocks    int                    `json:"setabi_blocks"`
 	Restarts        []string               `json:"restarts"`
+	Undecodable     []string               `json:"undecodable_setabi"`
+	Notes           []string               `json:"notes"`
 	Paths           map[string]*PathReport `json:"paths"`
 	Failures        []string               `json:"failures"`
 }
@@ -126,6 +139,8 @@ type probeBlock struct {
 	actions      int
 	trxs         int
 	abiExpect    map[uint64][]byte
+	abiErrors    []string
+	abiSkipped   []string
 	abiSeen      map[uint64]bool
 	seen         map[string]int64
 }
@@ -135,14 +150,31 @@ type lagSample struct {
 	lagUs int64
 }
 
-type endpointState struct {
-	everUp    bool
-	downSince int64
+type processState struct {
+	seen      bool
+	lastUpUs  int64
+	startedUs int64
+	ringLen   int
 }
 
 type restartWindow struct {
-	fromUs int64
-	toUs   int64
+	process  string
+	evidence string
+	paths    []string
+	fromUs   int64
+	toUs     int64
+}
+
+func (w restartWindow) covers(path string, atUs int64) bool {
+	if atUs < w.fromUs || atUs >= w.toUs {
+		return false
+	}
+	for _, q := range w.paths {
+		if q == path {
+			return true
+		}
+	}
+	return false
 }
 
 type LiveProbe struct {
@@ -157,7 +189,8 @@ type LiveProbe struct {
 	httpHead   uint32
 	lags       []lagSample
 	restarts   []restartWindow
-	endpoints  map[string]*endpointState
+	writer     processState
+	coreindex  processState
 	pollErrors map[string]int
 	records    *bufio.Writer
 	recordsF   *os.File
@@ -170,11 +203,13 @@ func NewLiveProbe(cfg ProbeConfig) *LiveProbe {
 	if cfg.NodeosURL == "" {
 		cfg.NodeosURL = cfg.WriterURL
 	}
+	if cfg.MinObservations == 0 {
+		cfg.MinObservations = defaultMinObservations
+	}
 	p := &LiveProbe{
 		cfg:        cfg,
 		client:     &http.Client{Timeout: 2 * time.Second},
 		blocks:     map[uint32]*probeBlock{},
-		endpoints:  map[string]*endpointState{},
 		pollErrors: map[string]int{},
 		nowUs:      func() int64 { return time.Now().UnixMicro() },
 	}
@@ -256,13 +291,7 @@ func (p *LiveProbe) Run(ctx context.Context) (*ProbeReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.start = start
-	p.maxKnown = start - 1
-	p.startedAt = time.Now()
-	p.report = &ProbeReport{StartBlock: start, StartedAt: p.startedAt.UTC().Format(time.RFC3339), Paths: map[string]*PathReport{}}
-	for _, path := range p.paths {
-		p.report.Paths[path] = &PathReport{Classes: map[string]*ClassStats{}, hours: map[int]*ClassStats{}}
-	}
+	p.begin(start)
 
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
@@ -273,7 +302,7 @@ func (p *LiveProbe) Run(ctx context.Context) (*ProbeReport, error) {
 	spawn(p.pollWriter)
 	spawn(p.pollNodeos)
 	if p.probes(PathLocal) {
-		reader, err := corereader.Open(p.cfg.DataPath, corereader.DefaultOpenConfig())
+		reader, err := corereader.NewSliceReader(p.cfg.DataPath)
 		if err != nil {
 			cancelRun()
 			return nil, fmt.Errorf("open %s: %w", p.cfg.DataPath, err)
@@ -320,6 +349,16 @@ func (p *LiveProbe) Run(ctx context.Context) (*ProbeReport, error) {
 	return p.buildReport(), nil
 }
 
+func (p *LiveProbe) begin(start uint32) {
+	p.start = start
+	p.maxKnown = start - 1
+	p.startedAt = time.Now()
+	p.report = &ProbeReport{StartBlock: start, StartedAt: p.startedAt.UTC().Format(time.RFC3339), Paths: map[string]*PathReport{}}
+	for _, path := range p.paths {
+		p.report.Paths[path] = &PathReport{Classes: map[string]*ClassStats{}, hours: map[int]*ClassStats{}}
+	}
+}
+
 func (p *LiveProbe) waitForStart(ctx context.Context) (uint32, error) {
 	for {
 		rows, err := p.fetchRecent()
@@ -344,25 +383,49 @@ func (p *LiveProbe) waitForStart(ctx context.Context) (uint32, error) {
 }
 
 func (p *LiveProbe) endpoint(name string, err error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	st := p.endpoints[name]
-	if st == nil {
-		st = &endpointState{}
-		p.endpoints[name] = st
-	}
-	if err != nil {
-		if st.downSince == 0 {
-			st.downSince = p.nowUs()
-		}
-		p.pollErrors[name]++
+	if err == nil {
 		return
 	}
-	if st.downSince != 0 && st.everUp && name != "local" {
-		p.restarts = append(p.restarts, restartWindow{fromUs: st.downSince, toUs: p.nowUs() + p.cfg.RestartGrace.Microseconds()})
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pollErrors[name]++
+}
+
+// Restart evidence: the writer's in-memory ring shrinks, or coreindex reports a new start time.
+func (p *LiveProbe) restartLocked(process, evidence string, st *processState, paths []string) {
+	var covered []string
+	for _, q := range paths {
+		if p.probes(q) {
+			covered = append(covered, q)
+		}
 	}
-	st.downSince = 0
-	st.everUp = true
+	p.restarts = append(p.restarts, restartWindow{
+		process:  process,
+		evidence: evidence,
+		paths:    covered,
+		fromUs:   st.lastUpUs,
+		toUs:     p.nowUs() + p.cfg.RestartGrace.Microseconds(),
+	})
+}
+
+func (p *LiveProbe) writerUp(ringLen int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st := &p.writer
+	if st.seen && ringLen < st.ringLen {
+		p.restartLocked("writer", fmt.Sprintf("recent ring shrank from %d to %d entries", st.ringLen, ringLen), st, probePaths)
+	}
+	st.seen, st.lastUpUs, st.ringLen = true, p.nowUs(), ringLen
+}
+
+func (p *LiveProbe) coreindexUp(startedUs int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st := &p.coreindex
+	if st.seen && startedUs != st.startedUs {
+		p.restartLocked("coreindex", fmt.Sprintf("started_at_us changed from %d to %d", st.startedUs, startedUs), st, []string{PathHTTP, PathABI, PathStream})
+	}
+	st.seen, st.lastUpUs, st.startedUs = true, p.nowUs(), startedUs
 }
 
 func (p *LiveProbe) blockLocked(n uint32) *probeBlock {
@@ -407,6 +470,7 @@ func (p *LiveProbe) pollWriter(ctx context.Context) {
 		if err != nil {
 			return
 		}
+		p.writerUp(len(rows))
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		for _, r := range rows {
@@ -442,7 +506,13 @@ func (p *LiveProbe) pollNodeos(ctx context.Context) {
 	})
 }
 
-func (p *LiveProbe) pollLocal(ctx context.Context, reader corereader.Reader) {
+type localStore interface {
+	GetStateProps(bypassCache bool) (head uint32, lib uint32, err error)
+	GetRawBlocksBatch(startBlock, endBlock uint32) ([]corereader.RawBlockData, error)
+	GetTransactionIDsRaw(blockNum uint32) ([][32]byte, error)
+}
+
+func (p *LiveProbe) pollLocal(ctx context.Context, reader localStore) {
 	next := p.start
 	p.every(ctx, p.cfg.PollInterval, func() {
 		head, _, err := reader.GetStateProps(true)
@@ -452,39 +522,60 @@ func (p *LiveProbe) pollLocal(ctx context.Context, reader corereader.Reader) {
 			}
 			return
 		}
-		p.endpoint("local", nil)
 		for next <= head {
 			end := head
 			if end-next >= 100 {
 				end = next + 99
 			}
-			raws, err := reader.GetRawBlockBatch(next, end)
-			if err != nil {
+			if err := p.readLocal(reader, next, end); err != nil {
 				p.endpoint("local", err)
 				return
-			}
-			atUs := p.nowUs()
-			for i := range raws {
-				p.decoded(&raws[i], reader)
-				p.observe(PathLocal, raws[i].BlockNum, atUs)
 			}
 			next = end + 1
 		}
 	})
 }
 
-func (p *LiveProbe) decoded(raw *corereader.RawBlock, reader corereader.Reader) {
-	var trxs [][32]byte
-	if reader != nil {
-		trxs, _ = reader.GetTransactionIDsRaw(raw.BlockNum)
+func (p *LiveProbe) readLocal(reader localStore, from, to uint32) error {
+	blocks, err := reader.GetRawBlocksBatch(from, to)
+	if err != nil {
+		return err
 	}
-	var expect map[uint64][]byte
+	atUs := p.nowUs()
+	for _, data := range blocks {
+		raw := corereader.ParseRawBlockWithData(data.Data, data.BlockNum)
+		trxs, _ := reader.GetTransactionIDsRaw(raw.BlockNum)
+		p.decoded(&raw, len(trxs))
+		p.observe(PathLocal, raw.BlockNum, atUs)
+	}
+	return nil
+}
+
+func (p *LiveProbe) decoded(raw *corereader.RawBlock, trxs int) {
+	var setabis []corereader.CanonicalAction
 	for _, a := range raw.Actions {
-		if a.ReceiverUint64 != a.ContractUint64 || !abicache.IsSetabi(a.ContractUint64, a.ActionUint64) {
+		if a.ReceiverUint64 == a.ContractUint64 && abicache.IsSetabi(a.ContractUint64, a.ActionUint64) {
+			setabis = append(setabis, a)
+		}
+	}
+	sort.SliceStable(setabis, func(i, j int) bool { return setabis[i].GlobalSeqUint64 < setabis[j].GlobalSeqUint64 })
+	var expect map[uint64][]byte
+	var failures, skipped []string
+	for _, a := range setabis {
+		if !raw.HasActionData() {
+			failures = append(failures, fmt.Sprintf("global sequence %d: action data was not loaded", a.GlobalSeqUint64))
 			continue
 		}
-		account, abiJSON, err := abicache.ParseSetabi(raw.GetActionData(a.DataIndex))
+		data := raw.GetActionData(a.DataIndex)
+		account, abiJSON, err := abicache.ParseSetabi(data)
 		if err != nil {
+			// Both writers skip an ABI they cannot decode, so the ABI cache has no answer to check.
+			who := "unknown account"
+			if len(data) >= 8 {
+				who = chain.NameToString(binary.LittleEndian.Uint64(data))
+				delete(expect, binary.LittleEndian.Uint64(data))
+			}
+			skipped = append(skipped, fmt.Sprintf("%s at global sequence %d: %v", who, a.GlobalSeqUint64, err))
 			continue
 		}
 		if expect == nil {
@@ -500,13 +591,16 @@ func (p *LiveProbe) decoded(raw *corereader.RawBlock, reader corereader.Reader) 
 	}
 	b.decoded = true
 	b.actions = len(raw.Actions)
-	b.trxs = len(trxs)
+	b.trxs = trxs
 	b.abiExpect = expect
+	b.abiErrors = failures
+	b.abiSkipped = skipped
 	b.abiSeen = map[uint64]bool{}
 }
 
 type coreindexInfo struct {
-	Head uint32 `json:"head_block_num"`
+	Head      uint32 `json:"head_block_num"`
+	StartedUs int64  `json:"started_at_us"`
 }
 
 func (p *LiveProbe) pollHTTP(ctx context.Context) {
@@ -519,6 +613,7 @@ func (p *LiveProbe) pollHTTP(ctx context.Context) {
 		if err != nil {
 			return
 		}
+		p.coreindexUp(info.StartedUs)
 		p.mu.Lock()
 		p.httpHead = info.Head
 		p.mu.Unlock()
@@ -665,7 +760,6 @@ func (p *LiveProbe) followStream(ctx context.Context) {
 			}
 			continue
 		}
-		p.endpoint("stream", nil)
 		p.observe(PathStream, n, p.nowUs())
 	}
 }
@@ -676,13 +770,13 @@ func (p *LiveProbe) pending() int {
 	return len(p.blocks)
 }
 
-func (p *LiveProbe) classify(b *probeBlock) string {
+func (p *LiveProbe) classify(b *probeBlock, path string) string {
 	ref := b.notifiedUs
 	if ref == 0 {
 		ref = b.firstKnownUs
 	}
 	for _, w := range p.restarts {
-		if ref >= w.fromUs && ref < w.toUs {
+		if w.covers(path, ref) {
 			return ClassAfterRestart
 		}
 	}
@@ -737,23 +831,44 @@ func (p *LiveProbe) finalize(final bool) {
 	}
 }
 
+func (p *LiveProbe) writeRecord(rec ProbeRecord) {
+	if p.records != nil {
+		line, _ := json.Marshal(rec)
+		p.records.Write(append(line, '\n'))
+	}
+}
+
 func (p *LiveProbe) record(b *probeBlock) {
-	class := p.classify(b)
 	r := p.report
 	r.Blocks++
 	r.Actions += b.actions
 	r.Transactions += b.trxs
-	if len(b.abiExpect) > 0 {
+	if len(b.abiExpect) > 0 || len(b.abiErrors) > 0 || len(b.abiSkipped) > 0 {
 		r.SetabiBlocks++
 	}
 	if b.num > r.EndBlock {
 		r.EndBlock = b.num
+	}
+	if pr := r.Paths[PathABI]; pr != nil {
+		for _, e := range b.abiErrors {
+			r.Failures = append(r.Failures, fmt.Sprintf("%s: block %d setabi could not be read (%s)", PathABI, b.num, e))
+		}
+		for _, e := range b.abiSkipped {
+			r.Undecodable = append(r.Undecodable, fmt.Sprintf("block %d: %s", b.num, e))
+		}
+		if n := len(b.abiErrors) + len(b.abiSkipped); n > 0 {
+			rec := ProbeRecord{Block: b.num, Path: PathABI, Class: p.classify(b, PathABI), Status: StatusUndecodable, NotifiedAtUs: b.notifiedUs, CommittedAtUs: b.committedUs, Actions: b.actions, Transactions: b.trxs}
+			pr.Undecodable += n
+			pr.Late = append(pr.Late, rec)
+			p.writeRecord(rec)
+		}
 	}
 	for _, path := range p.paths {
 		applies, known := p.applicable(b, path)
 		if known && !applies {
 			continue
 		}
+		class := p.classify(b, path)
 		rec := ProbeRecord{Block: b.num, Path: path, Class: class, NotifiedAtUs: b.notifiedUs, CommittedAtUs: b.committedUs, Actions: b.actions, Transactions: b.trxs}
 		latency := math.Inf(1)
 		obs := b.seen[path]
@@ -780,6 +895,7 @@ func (p *LiveProbe) record(b *probeBlock) {
 		}
 		stats.add(latency)
 		if class == ClassSteady && b.notifiedUs != 0 {
+			pr.Eligible++
 			hour := int(time.UnixMicro(b.notifiedUs).Sub(p.startedAt) / time.Hour)
 			hs := pr.hours[hour]
 			if hs == nil {
@@ -791,10 +907,7 @@ func (p *LiveProbe) record(b *probeBlock) {
 		if rec.Status != StatusOnTime {
 			pr.Late = append(pr.Late, rec)
 		}
-		if p.records != nil {
-			line, _ := json.Marshal(rec)
-			p.records.Write(append(line, '\n'))
-		}
+		p.writeRecord(rec)
 	}
 }
 
@@ -848,10 +961,27 @@ func (p *LiveProbe) buildReport() *ProbeReport {
 	r.Restarts = []string{}
 	for _, w := range p.restarts {
 		back := time.UnixMicro(w.toUs).Add(-p.cfg.RestartGrace)
-		r.Restarts = append(r.Restarts, fmt.Sprintf("%s to %s", time.UnixMicro(w.fromUs).UTC().Format(time.RFC3339), back.UTC().Format(time.RFC3339)))
+		r.Restarts = append(r.Restarts, fmt.Sprintf("%s: %s to %s on %s (%s)", w.process,
+			time.UnixMicro(w.fromUs).UTC().Format(time.RFC3339), back.UTC().Format(time.RFC3339), strings.Join(w.paths, ", "), w.evidence))
+	}
+	if r.Undecodable == nil {
+		r.Undecodable = []string{}
+	}
+	r.Notes = []string{}
+	if p.coreindex.seen && p.coreindex.startedUs == 0 {
+		r.Notes = append(r.Notes, "coreindex reports no started_at_us, so its restarts count as steady")
 	}
 	lateMs := float64(p.cfg.LateAfter.Milliseconds())
-	r.Failures = []string{}
+	failures := append([]string{}, r.Failures...)
+	failed := map[string]bool{}
+	for _, f := range failures {
+		failed[strings.SplitN(f, ":", 2)[0]] = true
+	}
+	fail := func(path, format string, args ...any) {
+		failures = append(failures, fmt.Sprintf("%s: ", path)+fmt.Sprintf(format, args...))
+		failed[path] = true
+	}
+	inconclusive := false
 	for _, path := range p.paths {
 		pr := r.Paths[path]
 		pr.PollErrors = p.pollErrors[endpointFor(path)]
@@ -862,11 +992,11 @@ func (p *LiveProbe) buildReport() *ProbeReport {
 			}
 			s.summarize(lateMs)
 			if s.Missing > 0 {
-				r.Failures = append(r.Failures, fmt.Sprintf("%s: %d %s blocks missing after %s", path, s.Missing, class, p.cfg.MissingAfter))
+				fail(path, "%d %s blocks missing after %s", s.Missing, class, p.cfg.MissingAfter)
 			}
 		}
 		if s := pr.Classes[ClassSteady]; s != nil && s.WithinTarget < targetFraction {
-			r.Failures = append(r.Failures, fmt.Sprintf("%s: %.3f%% of steady blocks within %s, target %.0f%%", path, s.WithinTarget*100, p.cfg.LateAfter, targetFraction*100))
+			fail(path, "%.3f%% of steady blocks within %s, target %.0f%%", s.WithinTarget*100, p.cfg.LateAfter, targetFraction*100)
 		}
 		for hour, s := range pr.hours {
 			s.summarize(lateMs)
@@ -879,13 +1009,27 @@ func (p *LiveProbe) buildReport() *ProbeReport {
 		if pr.Late == nil {
 			pr.Late = []ProbeRecord{}
 		}
+		switch {
+		case failed[path]:
+			pr.Status = PathFailed
+		case pr.Eligible < p.cfg.MinObservations:
+			pr.Status = PathInsufficient
+			inconclusive = true
+		default:
+			pr.Status = PathQualified
+		}
 	}
 	if r.Blocks == 0 {
-		r.Failures = append(r.Failures, "no block was resolved")
+		failures = append(failures, "no block was resolved")
 	}
-	r.Status = "passed"
-	if len(r.Failures) > 0 {
+	r.Failures = failures
+	switch {
+	case len(r.Failures) > 0:
 		r.Status = "failed"
+	case inconclusive:
+		r.Status = "inconclusive"
+	default:
+		r.Status = "passed"
 	}
 	return r
 }
@@ -911,7 +1055,13 @@ func (p *LiveProbe) PrintReport(r *ProbeReport) {
 			r.Transactions, r.Actions, float64(r.Actions)/float64(r.Blocks), r.SetabiBlocks)
 	}
 	if len(r.Restarts) > 0 {
-		fmt.Printf("Restarts observed: %s\n", strings.Join(r.Restarts, ", "))
+		fmt.Printf("Restarts observed:\n  %s\n", strings.Join(r.Restarts, "\n  "))
+	}
+	for _, u := range r.Undecodable {
+		fmt.Printf("Unresolved setabi, ABI not decodable, so no ABI cache entry to check: %s\n", u)
+	}
+	for _, n := range r.Notes {
+		fmt.Printf("Note: %s\n", n)
 	}
 	ms := func(v float64) string {
 		if v < 0 {
@@ -924,7 +1074,7 @@ func (p *LiveProbe) PrintReport(r *ProbeReport) {
 		if !ok {
 			continue
 		}
-		fmt.Printf("\n%s (poll errors %d)\n", path, pr.PollErrors)
+		fmt.Printf("\n%s: %s with %d eligible steady blocks, minimum %d (poll errors %d)\n", path, pr.Status, pr.Eligible, p.cfg.MinObservations, pr.PollErrors)
 		for _, class := range []string{ClassSteady, ClassBehind, ClassAfterRestart} {
 			s := pr.Classes[class]
 			if s == nil {

@@ -30,6 +30,8 @@ coreverify live-probe --writer-url http://127.0.0.1:8888 \
   --stream-address 127.0.0.1:9401 --records /var/log/roborovski/probe.jsonl --duration 24h
 ```
 
+The report rates each path `qualified`, `failed` or `insufficient`. A path qualifies when at least 99% of its steady blocks reach readers within one second, no block goes missing and it has at least `--min-observations` steady blocks (100 by default); the ABI path counts only blocks with setabi, so a quiet chain leaves it `insufficient`. A setabi whose action data the probe cannot read fails the ABI path. A setabi whose ABI bytes do not decode is listed as unresolved, because both writers skip it and the ABI cache holds no entry to check. The probe exits 0 when every path qualifies, 2 when any fails and 3 when none fails but one has too few blocks. Blocks after a restart are reported apart from the steady class only when the restart is evident: the writer's recent ring shrinks, which only a new nodeos process does, or coreindex reports a new `started_at_us`, which excludes the HTTP, ABI and stream paths. Timeouts and server errors from a running process stay in the steady class.
+
 ## Rollback
 
 Rolling back is the cutover from direct ingestion to trace ingestion, with the release's binaries throughout. Readers stay on the release, and coreindex runs the release in trace ingestion. A binary from before the release is no supported rollback target, because it ignores `control/published` and the writer locks.

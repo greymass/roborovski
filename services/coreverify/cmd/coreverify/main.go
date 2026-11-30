@@ -151,6 +151,7 @@ func runLiveProbe(args []string) int {
 	fs.DurationVar(&cfg.MissingAfter, "missing-after", 60*time.Second, "Time after notification at which an unseen block is missing")
 	fs.DurationVar(&cfg.BehindAfter, "behind-after", 5*time.Second, "nodeos head lag above which a block is counted as behind")
 	fs.DurationVar(&cfg.RestartGrace, "restart-grace", 10*time.Minute, "Window after a restart whose blocks are counted separately")
+	fs.IntVar(&cfg.MinObservations, "min-observations", 100, "Eligible steady blocks a path needs before the run can qualify it")
 	fs.BoolVar(&cfg.OutputJSON, "output-json", false, "Print the report as JSON")
 	fs.Parse(args)
 
@@ -171,8 +172,11 @@ func runLiveProbe(args []string) int {
 		return 1
 	}
 	probe.PrintReport(report)
-	if report.Status != "passed" {
-		return 2
+	switch report.Status {
+	case "passed":
+		return 0
+	case "inconclusive":
+		return 3
 	}
-	return 0
+	return 2
 }
