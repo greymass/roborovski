@@ -3,7 +3,11 @@ package internal
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"hash/crc32"
 	"os"
+
+	"github.com/greymass/roborovski/libraries/compression"
 )
 
 var (
@@ -114,4 +118,68 @@ type SliceInfo struct {
 	Finalized      bool   `json:"finalized"`
 	GlobMin        uint64 `json:"glob_min"`
 	GlobMax        uint64 `json:"glob_max"`
+	IndexLimit     int    `json:"-"`
+	DataEnd        uint64 `json:"-"`
+}
+
+// loadCommittedIndex reads the first n entries of blocks.index, which the manifest commits whatever the header count says.
+func loadCommittedIndex(path string, n int) (*BlockIndex, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) < 4+n*32 {
+		return nil, fmt.Errorf("blocks.index holds %d entries, the manifest commits %d", (len(data)-4)/32, n)
+	}
+	idx := &BlockIndex{entries: make([]BlockIndexEntry, n)}
+	for i := 0; i < n; i++ {
+		b := data[4+i*32 : 4+(i+1)*32]
+		e := BlockIndexEntry{
+			BlockNum: binary.LittleEndian.Uint32(b[0:4]),
+			Offset:   binary.LittleEndian.Uint64(b[4:12]),
+			Size:     binary.LittleEndian.Uint32(b[12:16]),
+			GlobMin:  binary.LittleEndian.Uint64(b[16:24]),
+			GlobMax:  binary.LittleEndian.Uint64(b[24:32]),
+		}
+		idx.entries[i] = e
+		if i == 0 || e.BlockNum < idx.minBlock {
+			idx.minBlock = e.BlockNum
+		}
+		if e.BlockNum > idx.maxBlock {
+			idx.maxBlock = e.BlockNum
+		}
+	}
+	return idx, nil
+}
+
+func lastCommittedEntry(path string, n int) (endBlock uint32, globMin, globMax uint64, err error) {
+	idx, err := loadCommittedIndex(path, n)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	first, last := idx.entries[0], idx.entries[n-1]
+	return last.BlockNum, first.GlobMin, last.GlobMax, nil
+}
+
+// readRecord reads one data.log record, checks its size prefix and CRC, and returns the decompressed payload.
+func readRecord(f *os.File, e BlockIndexEntry) ([]byte, error) {
+	frame := make([]byte, 4+int(e.Size)+4)
+	if _, err := f.ReadAt(frame, int64(e.Offset)); err != nil {
+		return nil, fmt.Errorf("read frame at offset %d: %w", e.Offset, err)
+	}
+	if size := binary.LittleEndian.Uint32(frame[0:4]); size != e.Size {
+		return nil, fmt.Errorf("size prefix %d does not match index size %d", size, e.Size)
+	}
+	body := frame[4 : 4+e.Size]
+	if want, got := binary.LittleEndian.Uint32(frame[4+e.Size:]), crc32.ChecksumIEEE(body); want != got {
+		return nil, fmt.Errorf("CRC mismatch: trailer %08x, computed %08x", want, got)
+	}
+	if len(body) >= 4 && binary.LittleEndian.Uint32(body[0:4]) == 0xFD2FB528 {
+		out, err := compression.ZstdDecompress(nil, body)
+		if err != nil {
+			return nil, fmt.Errorf("zstd: %w", err)
+		}
+		return out, nil
+	}
+	return body, nil
 }

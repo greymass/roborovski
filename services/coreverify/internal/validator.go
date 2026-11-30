@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/greymass/roborovski/libraries/chain"
+	"github.com/greymass/roborovski/libraries/coremanifest"
 	"github.com/greymass/roborovski/libraries/corereader"
 	"github.com/greymass/roborovski/libraries/logger"
 )
@@ -41,6 +43,7 @@ type SliceValidation struct {
 	Duration       time.Duration     `json:"duration_ms"`
 	OnblockCount   int               `json:"onblock_count,omitempty"`
 	BlocksChecked  int               `json:"blocks_checked,omitempty"`
+	FirstBlock     uint32            `json:"first_block,omitempty"`
 }
 
 // ValidationReport is the final validation summary
@@ -59,6 +62,8 @@ type ValidationReport struct {
 type ValidationSummary struct {
 	TotalSlices     int     `json:"total_slices"`
 	TotalBlocks     uint32  `json:"total_blocks"`
+	CommittedHead   uint32  `json:"committed_head,omitempty"`
+	CommittedEpoch  uint64  `json:"committed_epoch,omitempty"`
 	TotalGlobs      int     `json:"total_globs"`
 	FinalizedSlices int     `json:"finalized_slices"`
 	ActiveSlices    int     `json:"active_slices"`
@@ -83,6 +88,7 @@ type Validator struct {
 	outputJSON     bool
 
 	slices   []SliceInfo
+	manifest *coremanifest.Manifest
 	issues   []ValidationIssue
 	issuesMu sync.Mutex
 
@@ -117,6 +123,14 @@ func (v *Validator) ValidateStorage() (*ValidationReport, error) {
 	if !v.outputJSON {
 		logger.Printf("info", "coreverify v1.0.0")
 		logger.Printf("info", "Path: %s", v.basePath)
+	}
+
+	if coremanifest.HasManifest(v.basePath) {
+		m, err := coremanifest.ReadManifest(v.basePath)
+		if err != nil {
+			return nil, fmt.Errorf("read manifest: %w", err)
+		}
+		v.manifest = m
 	}
 
 	// Step 1: Discover slices
@@ -235,12 +249,42 @@ func (v *Validator) discoverSlices() ([]SliceInfo, error) {
 		}
 
 		slicePath := filepath.Join(v.basePath, entry.Name())
-
-		// Read blocks.index to find actual EndBlock
 		blockIndexPath := filepath.Join(slicePath, "blocks.index")
-		endBlock, globMin, globMax, err := v.findLastBlockInIndex(blockIndexPath)
+		var indexLimit int
+		var dataEnd uint64
+		if v.manifest != nil {
+			if startBlock > v.manifest.Head {
+				v.addIssue(ValidationIssue{
+					Severity: "INFO",
+					Type:     "UNCOMMITTED_SLICE",
+					SliceNum: startBlock / blocksPerSlice,
+					Message:  fmt.Sprintf("%s lies above the committed head %d and is not validated", entry.Name(), v.manifest.Head),
+				})
+				continue
+			}
+			if v.manifest.Head <= maxBlock {
+				indexLimit = int(v.manifest.SliceIndexLen)
+				dataEnd = v.manifest.SliceDataEnd
+			}
+		}
+
+		var endBlock uint32
+		var globMin, globMax uint64
+		if indexLimit > 0 {
+			endBlock, globMin, globMax, err = lastCommittedEntry(blockIndexPath, indexLimit)
+		} else {
+			endBlock, globMin, globMax, err = v.findLastBlockInIndex(blockIndexPath)
+		}
 		if err != nil {
-			if v.debug {
+			if v.manifest != nil {
+				v.addIssue(ValidationIssue{
+					Severity: "ERROR",
+					Type:     "INDEX_LOAD_FAILED",
+					SliceNum: startBlock / blocksPerSlice,
+					File:     "blocks.index",
+					Message:  fmt.Sprintf("Committed slice %s: %v", entry.Name(), err),
+				})
+			} else if v.debug {
 				logger.Printf("debug", "Failed to read blocks.index for %s: %v", entry.Name(), err)
 			}
 			continue
@@ -254,7 +298,9 @@ func (v *Validator) discoverSlices() ([]SliceInfo, error) {
 		nextSlicePath := filepath.Join(v.basePath, nextSliceName)
 
 		finalized := false
-		if _, err := os.Stat(nextSlicePath); err == nil {
+		if v.manifest != nil {
+			finalized = v.manifest.Head > maxBlock
+		} else if _, err := os.Stat(nextSlicePath); err == nil {
 			finalized = true
 		}
 
@@ -267,6 +313,8 @@ func (v *Validator) discoverSlices() ([]SliceInfo, error) {
 			Finalized:      finalized,
 			GlobMin:        globMin,
 			GlobMax:        globMax,
+			IndexLimit:     indexLimit,
+			DataEnd:        dataEnd,
 		})
 	}
 
@@ -437,6 +485,9 @@ func (v *Validator) validateSlice(sliceInfo SliceInfo) SliceValidation {
 	// Check 2: Block index validation
 	blockIndexPath := filepath.Join(slicePath, "blocks.index")
 	blockIndex, blockIssues := v.validateBlockIndex(sliceInfo, blockIndexPath)
+	if blockIndex != nil {
+		result.FirstBlock = blockIndex.minBlock
+	}
 	result.Issues = append(result.Issues, blockIssues...)
 
 	if blockIndex != nil {
@@ -470,8 +521,13 @@ func (v *Validator) validateSlice(sliceInfo SliceInfo) SliceValidation {
 func (v *Validator) validateBlockIndex(sliceInfo SliceInfo, indexPath string) (*BlockIndex, []ValidationIssue) {
 	var issues []ValidationIssue
 
-	// Load block index
-	blockIndex, err := LoadBlockIndex(indexPath)
+	var blockIndex *BlockIndex
+	var err error
+	if sliceInfo.IndexLimit > 0 {
+		blockIndex, err = loadCommittedIndex(indexPath, sliceInfo.IndexLimit)
+	} else {
+		blockIndex, err = LoadBlockIndex(indexPath)
+	}
 	if err != nil {
 		issues = append(issues, ValidationIssue{
 			Severity: "ERROR",
@@ -522,8 +578,8 @@ func (v *Validator) validateBlockIndex(sliceInfo SliceInfo, indexPath string) (*
 			})
 		}
 
-		// Check for gaps (only if finalized)
-		if sliceInfo.Finalized && i > 0 && entry.BlockNum != prevBlockNum+1 {
+		// Check for gaps (only if finalized, or committed under a manifest)
+		if (sliceInfo.Finalized || v.manifest != nil) && i > 0 && entry.BlockNum != prevBlockNum+1 {
 			issues = append(issues, ValidationIssue{
 				Severity: "ERROR",
 				Type:     "MISSING_BLOCK",
@@ -535,6 +591,17 @@ func (v *Validator) validateBlockIndex(sliceInfo SliceInfo, indexPath string) (*
 		}
 
 		prevBlockNum = entry.BlockNum
+	}
+
+	if v.manifest != nil && sliceInfo.IndexLimit > 0 && prevBlockNum != v.manifest.Head {
+		issues = append(issues, ValidationIssue{
+			Severity: "ERROR",
+			Type:     "HEAD_MISMATCH",
+			SliceNum: sliceInfo.SliceNum,
+			BlockNum: prevBlockNum,
+			File:     "blocks.index",
+			Message:  fmt.Sprintf("Last committed index entry is block %d, manifest head is %d", prevBlockNum, v.manifest.Head),
+		})
 	}
 
 	return blockIndex, issues
@@ -557,23 +624,77 @@ func (v *Validator) validateDataLog(sliceInfo SliceInfo, slicePath string, block
 		return issues
 	}
 
-	// Check each block is readable
-	entries := blockIndex.GetAllEntries()
-	for _, entry := range entries {
+	limit := uint64(fileInfo.Size())
+	if sliceInfo.DataEnd > 0 {
+		if sliceInfo.DataEnd > limit {
+			issues = append(issues, ValidationIssue{
+				Severity: "ERROR",
+				Type:     "DATA_OUT_OF_BOUNDS",
+				SliceNum: sliceInfo.SliceNum,
+				File:     "data.log",
+				Message:  fmt.Sprintf("data.log holds %d bytes, the manifest commits %d", limit, sliceInfo.DataEnd),
+			})
+			return issues
+		}
+		limit = sliceInfo.DataEnd
+	}
+
+	f, err := os.Open(dataLogPath)
+	if err != nil {
+		return append(issues, ValidationIssue{Severity: "ERROR", Type: "FILE_ERROR", SliceNum: sliceInfo.SliceNum, File: "data.log", Message: err.Error()})
+	}
+	defer f.Close()
+
+	for _, entry := range blockIndex.GetAllEntries() {
 		endOffset := entry.Offset + 4 + uint64(entry.Size) + 4 // size prefix, frame, CRC trailer
-		if endOffset > uint64(fileInfo.Size()) {
+		if endOffset > limit {
 			issues = append(issues, ValidationIssue{
 				Severity: "ERROR",
 				Type:     "DATA_OUT_OF_BOUNDS",
 				SliceNum: sliceInfo.SliceNum,
 				BlockNum: entry.BlockNum,
 				File:     "data.log",
-				Message:  fmt.Sprintf("Block %d extends beyond file (offset=%d size=%d file_size=%d)", entry.BlockNum, entry.Offset, entry.Size, fileInfo.Size()),
+				Message:  fmt.Sprintf("Block %d extends beyond committed data (offset=%d size=%d limit=%d)", entry.BlockNum, entry.Offset, entry.Size, limit),
 			})
+			continue
+		}
+		if issue := v.validateRecord(f, sliceInfo, entry); issue != nil {
+			issues = append(issues, *issue)
 		}
 	}
 
 	return issues
+}
+
+// validateRecord reads one record through its CRC, decompression and a full payload parse.
+func (v *Validator) validateRecord(f *os.File, sliceInfo SliceInfo, entry BlockIndexEntry) *ValidationIssue {
+	bad := func(kind, format string, args ...any) *ValidationIssue {
+		return &ValidationIssue{
+			Severity: "ERROR",
+			Type:     kind,
+			SliceNum: sliceInfo.SliceNum,
+			BlockNum: entry.BlockNum,
+			File:     "data.log",
+			Message:  fmt.Sprintf("Block %d: ", entry.BlockNum) + fmt.Sprintf(format, args...),
+		}
+	}
+	payload, err := readRecord(f, entry)
+	if err != nil {
+		return bad("RECORD_CORRUPT", "%v", err)
+	}
+	if len(payload) < 40 {
+		return bad("RECORD_CORRUPT", "payload holds %d bytes", len(payload))
+	}
+	if n := binary.LittleEndian.Uint32(payload[0:4]); n != entry.BlockNum {
+		return bad("BLOCK_NUM_MISMATCH", "payload names block %d", n)
+	}
+	if _, _, err := corereader.PayloadWithoutElapsed(payload); err != nil {
+		return bad("PAYLOAD_PARSE_FAILED", "%v", err)
+	}
+	if v.manifest != nil && entry.BlockNum == v.manifest.Head && !bytes.Equal(payload[8:40], v.manifest.HeadID[:]) {
+		return bad("HEAD_ID_MISMATCH", "stored ID %x, manifest head ID %x", payload[8:40], v.manifest.HeadID[:])
+	}
+	return nil
 }
 
 // Pre-computed name values for onblock detection
@@ -672,6 +793,20 @@ func (v *Validator) validateBlocksOnblock(sliceInfo SliceInfo, _ string, blockIn
 
 // validateCrossSlice performs cross-slice validation
 func (v *Validator) validateCrossSlice(slices []SliceInfo, results []SliceValidation) error {
+	if v.manifest != nil {
+		for i := 1; i < len(results); i++ {
+			prev, curr := results[i-1], results[i]
+			if curr.FirstBlock != 0 && prev.EndBlock+1 != curr.FirstBlock {
+				v.addIssue(ValidationIssue{
+					Severity: "ERROR",
+					Type:     "MISSING_BLOCK",
+					SliceNum: curr.SliceNum,
+					BlockNum: prev.EndBlock + 1,
+					Message:  fmt.Sprintf("Committed history jumps from block %d in slice %d to block %d in slice %d", prev.EndBlock, prev.SliceNum, curr.FirstBlock, curr.SliceNum),
+				})
+			}
+		}
+	}
 	// Check for overlapping ranges
 	for i := 1; i < len(slices); i++ {
 		prev := slices[i-1]
@@ -761,6 +896,12 @@ func (v *Validator) generateReport(results []SliceValidation, duration time.Dura
 
 	validationRate := float64(len(results)) / duration.Seconds()
 
+	var committedHead uint32
+	var committedEpoch uint64
+	if v.manifest != nil {
+		committedHead, committedEpoch = v.manifest.Head, v.manifest.Epoch
+	}
+
 	report := &ValidationReport{
 		Version:        "1.0.0",
 		StoragePath:    v.basePath,
@@ -770,6 +911,8 @@ func (v *Validator) generateReport(results []SliceValidation, duration time.Dura
 		Summary: ValidationSummary{
 			TotalSlices:     len(results),
 			TotalBlocks:     totalBlocks,
+			CommittedHead:   committedHead,
+			CommittedEpoch:  committedEpoch,
 			TotalGlobs:      totalGlobs,
 			FinalizedSlices: finalizedCount,
 			ActiveSlices:    activeCount,

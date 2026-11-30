@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"hash/crc32"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,7 +17,6 @@ import (
 
 	goeosio "github.com/greymass/go-eosio/pkg/chain"
 	"github.com/greymass/roborovski/libraries/chain"
-	"github.com/greymass/roborovski/libraries/compression"
 	"github.com/greymass/roborovski/libraries/corereader"
 	"github.com/greymass/roborovski/libraries/logger"
 )
@@ -449,25 +447,7 @@ func (s *storeSlice) header() ([]byte, error) {
 }
 
 func (s *storeSlice) payload(e BlockIndexEntry) ([]byte, error) {
-	frame := make([]byte, 4+int(e.Size)+4)
-	if _, err := s.file.ReadAt(frame, int64(e.Offset)); err != nil {
-		return nil, fmt.Errorf("read frame at offset %d: %w", e.Offset, err)
-	}
-	if size := binary.LittleEndian.Uint32(frame[0:4]); size != e.Size {
-		return nil, fmt.Errorf("size prefix %d does not match index size %d", size, e.Size)
-	}
-	body := frame[4 : 4+e.Size]
-	if want, got := binary.LittleEndian.Uint32(frame[4+e.Size:]), crc32.ChecksumIEEE(body); want != got {
-		return nil, fmt.Errorf("CRC mismatch: trailer %08x, computed %08x", want, got)
-	}
-	if len(body) >= 4 && binary.LittleEndian.Uint32(body[0:4]) == 0xFD2FB528 {
-		out, err := compression.ZstdDecompress(nil, body)
-		if err != nil {
-			return nil, fmt.Errorf("zstd: %w", err)
-		}
-		return out, nil
-	}
-	return body, nil
+	return readRecord(s.file, e)
 }
 
 func verifySHA256(dir string) (bool, string, error) {
