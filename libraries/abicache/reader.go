@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,6 +26,7 @@ type Reader struct {
 	limit     func() (uint32, bool)
 	limitLen  uint32
 	limited   bool
+	closed    bool
 
 	parsedABIs   map[int64]*goeosio.Abi
 	parsedABIsMu sync.RWMutex
@@ -179,8 +181,14 @@ func (r *Reader) Get(contract uint64, atBlock uint32) ([]byte, error) {
 	return data, err
 }
 
+var ErrReaderClosed = errors.New("ABI reader is closed")
+
 func (r *Reader) getWithOffset(contract uint64, atBlock uint32) ([]byte, int64, error) {
 	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil, -1, ErrReaderClosed
+	}
 	if err := r.checkIndexGrowth(); err != nil {
 		r.mu.Unlock()
 		return nil, -1, fmt.Errorf("failed to check index growth: %w", err)
@@ -222,6 +230,9 @@ func (r *Reader) getWithOffset(contract uint64, atBlock uint32) ([]byte, int64, 
 
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	if r.closed {
+		return nil, -1, ErrReaderClosed
+	}
 
 	header := make([]byte, 16)
 	n, err := r.dataFile.ReadAt(header, dataOffset)
@@ -292,6 +303,10 @@ func (r *Reader) DecodeHex(contract, action uint64, hexData string, atBlock uint
 func (r *Reader) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return nil
+	}
+	r.closed = true
 
 	var errs []error
 
@@ -299,18 +314,21 @@ func (r *Reader) Close() error {
 		if err := syscall.Munmap(r.indexMmap); err != nil {
 			errs = append(errs, fmt.Errorf("munmap index: %w", err))
 		}
+		r.indexMmap = nil
 	}
 
 	if r.indexFile != nil {
 		if err := r.indexFile.Close(); err != nil {
 			errs = append(errs, fmt.Errorf("close index: %w", err))
 		}
+		r.indexFile = nil
 	}
 
 	if r.dataFile != nil {
 		if err := r.dataFile.Close(); err != nil {
 			errs = append(errs, fmt.Errorf("close data: %w", err))
 		}
+		r.dataFile = nil
 	}
 
 	if len(errs) > 0 {
