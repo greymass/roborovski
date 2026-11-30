@@ -41,6 +41,8 @@ import (
 
 var Version = "dev"
 
+var processStartedAt = time.Now()
+
 var (
 	logCategories = []string{
 		"startup", "sync", "config", "store", "validation", "http", "stream", "shutdown", "download",
@@ -1506,6 +1508,7 @@ func handleGetInfo(config *server.Config, store appendlog.StoreInterface, w http
 	response := map[string]interface{}{
 		"last_irreversible_block_num": lib,
 		"head_block_num":              head,
+		"started_at_us":               processStartedAt.UnixMicro(),
 		"cache": map[string]interface{}{
 			"hits":   cacheHits,
 			"misses": cacheMisses,
