@@ -16,7 +16,7 @@ var (
 	})
 	metricABIHead = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "coreindex_abi_head_block",
-		Help: "Block through which the served ABI cache is committed.",
+		Help: "Block through which the served ABI cache is committed; 0 while it is not served.",
 	})
 	metricHeadUncertain = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "coreindex_head_uncertain",

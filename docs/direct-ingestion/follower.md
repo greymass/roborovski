@@ -46,6 +46,8 @@ coreindex can start before nodeos has committed anything. It opens its listeners
 
 A ready response also carries `committed_head_block_num`, the manifest's `epoch` and `manifest_age_seconds`, the time since the writer last published. When nodeos stops, coreindex keeps serving the last published view and `manifest_age_seconds` grows; alert on it the way you would on a stalled head.
 
+coreindex serves the ABI cache at `abi-source` only while it belongs to the followed store and holds everything the published view commits. On every poll it checks that the cache's `store.binding` names the same store UUIDs and chain ID as the core storage's binding and the manifest, and that `abis.dat` and `abis.index` reach the committed lengths with the last committed record in place. The info response carries `abi_path` and `abi_state`, which is `ready` or `not_ready`; while the cache is not served it also carries `abi_error`, naming the path and the mismatch, and the ABI endpoints answer 503 with the same message. A refused ABI cache leaves `state` and the served core history unchanged. Point `abi-source` at the plugin's `roborovski-writer-abi-dir`, or restore the cache that belongs to the store, and coreindex serves it from the next poll.
+
 `head_uncertain` clears once a writer has recovered the store. Start nodeos again, and the plugin recovers it at startup. When nodeos cannot start, run [`coreindex --recover`](recover.md) on the store.
 
 ## Metrics
@@ -56,7 +58,7 @@ With `metrics-listen` set, coreindex exposes `/metrics`:
 |--------|---------|
 | `coreindex_committed_head_block` | Head of the published view coreindex last read. |
 | `coreindex_served_head_block` | Head coreindex serves over HTTP and corestream. |
-| `coreindex_abi_head_block` | Block through which the served ABI cache is committed. |
+| `coreindex_abi_head_block` | Block through which the served ABI cache is committed, and 0 while `abi_state` is `not_ready`. |
 | `coreindex_head_uncertain` | 1 in the `head_uncertain` state. |
 | `coreindex_commit_to_serve_seconds` | Histogram of the time from a commit to coreindex serving it. |
 

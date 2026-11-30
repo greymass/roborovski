@@ -1476,7 +1476,12 @@ func handleGetABI(store appendlog.StoreInterface, abiReader *abicache.Reader, w 
 		atBlock = store.GetHead()
 	}
 	if abiReader == nil || store.GetHead() == 0 {
-		http.Error(w, `{"error": "no published view"}`, http.StatusServiceUnavailable)
+		msg := "no published view"
+		if fs, ok := store.(*follower.Store); ok && fs.ABI() != nil && store.GetHead() != 0 {
+			msg = fmt.Sprintf("ABI cache %s is not served: %v", fs.ABI().Path(), fs.ABI().Err())
+		}
+		body, _ := json.Marshal(map[string]string{"error": msg})
+		http.Error(w, string(body), http.StatusServiceUnavailable)
 		return
 	}
 	if head := store.GetHead(); atBlock > head {
@@ -1516,6 +1521,15 @@ func handleGetInfo(config *server.Config, store appendlog.StoreInterface, w http
 			response["manifest_age_seconds"] = fs.ManifestAge().Seconds()
 			response["epoch"] = m.Epoch
 			response["committed_head_block_num"] = m.Head
+		}
+		if abi := fs.ABI(); abi != nil {
+			response["abi_path"] = abi.Path()
+			if err := abi.Err(); err != nil {
+				response["abi_state"] = "not_ready"
+				response["abi_error"] = err.Error()
+			} else {
+				response["abi_state"] = "ready"
+			}
 		}
 		switch state {
 		case follower.NotReady:

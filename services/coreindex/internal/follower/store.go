@@ -57,6 +57,7 @@ type Store struct {
 	manifest    atomic.Pointer[coremanifest.Manifest]
 	manifestAt  atomic.Int64
 	initialized bool
+	abi         *ABICache
 }
 
 var _ appendlog.StoreInterface = (*Store)(nil)
@@ -66,6 +67,15 @@ func NewStore(root string, opts corereader.SliceReaderOptions, hooks Hooks) *Sto
 }
 
 func (s *Store) SetHooks(h Hooks) { s.hooks = h }
+
+// FollowABI serves the ABI cache at root alongside the core store; each poll verifies it against the served view.
+func (s *Store) FollowABI(root string) *ABICache {
+	s.abi = newABICache(root, s)
+	return s.abi
+}
+
+// ABI returns the followed ABI cache, or nil when FollowABI was not called.
+func (s *Store) ABI() *ABICache { return s.abi }
 
 func (s *Store) State() State { return State(s.state.Load()) }
 
@@ -87,8 +97,16 @@ func (s *Store) currentReader() *corereader.SliceReader {
 	return s.reader
 }
 
-// Poll reads the published view and moves the served view to it. It is called every 100 ms.
+// Poll reads the published view and moves the served view to it, then verifies the ABI cache. It is called every 100 ms.
 func (s *Store) Poll() error {
+	err := s.pollCore()
+	if s.abi != nil {
+		s.abi.poll()
+	}
+	return err
+}
+
+func (s *Store) pollCore() error {
 	r := s.currentReader()
 	if r == nil {
 		if _, err := coremanifest.ReadPublished(s.root); err != nil {
@@ -133,7 +151,6 @@ func (s *Store) Poll() error {
 	epochChanged := prev != nil && prev.Epoch != m.Epoch
 	old := s.served.Load()
 	metricCommittedHead.Set(float64(m.Head))
-	metricABIHead.Set(float64(m.Head))
 
 	switch {
 	case !s.initialized:
@@ -296,6 +313,9 @@ func (s *Store) Flush() error                                           { return
 func (s *Store) Sync() error                                            { return nil }
 
 func (s *Store) Close() error {
+	if s.abi != nil {
+		s.abi.close()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.reader == nil {

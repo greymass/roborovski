@@ -1,6 +1,7 @@
 package abicache
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -156,6 +157,69 @@ func CommittedBounds(basePath string, head uint32) (dataEnd uint64, indexLen uin
 		return 0, 0, fmt.Errorf("ABI record at %d runs past the end of abis.dat: %w", offset, io.ErrUnexpectedEOF)
 	}
 	return end, uint32(keep), nil
+}
+
+var ErrNotCommitted = errors.New("ABI cache does not hold the committed extent")
+
+// VerifyCommitted checks, without changing any file, that the cache at abiRoot is bound to the store under coreRoot and holds everything m commits.
+func VerifyCommitted(coreRoot, abiRoot string, m *coremanifest.Manifest) error {
+	var found [2]*coremanifest.Binding
+	for i, root := range []string{coreRoot, abiRoot} {
+		b, err := coremanifest.ReadBinding(root)
+		if err != nil && !errors.Is(err, coremanifest.ErrNoBinding) {
+			return fmt.Errorf("%s: %w", coremanifest.BindingPath(root), err)
+		}
+		found[i] = b
+	}
+	core, _, _, err := coremanifest.ResolvePair(found[0], found[1], true)
+	if err != nil {
+		return fmt.Errorf("core %s, ABI %s: %w", coreRoot, abiRoot, err)
+	}
+	if err := coremanifest.CheckManifest(core, m); err != nil {
+		return fmt.Errorf("core %s: %w", coreRoot, err)
+	}
+
+	data, err := os.Open(filepath.Join(abiRoot, "abis.dat"))
+	if err != nil {
+		return err
+	}
+	defer data.Close()
+	index, err := os.Open(filepath.Join(abiRoot, "abis.index"))
+	if err != nil {
+		return err
+	}
+	defer index.Close()
+	ds, err := data.Stat()
+	if err != nil {
+		return err
+	}
+	is, err := index.Stat()
+	if err != nil {
+		return err
+	}
+	if uint64(ds.Size()) < m.ABIDataEnd || is.Size() < int64(m.ABIIndexLen)*indexEntrySize {
+		return fmt.Errorf("%w: %s holds %d data and %d index bytes; the manifest commits %d and %d",
+			ErrNotCommitted, abiRoot, ds.Size(), is.Size(), m.ABIDataEnd, int64(m.ABIIndexLen)*indexEntrySize)
+	}
+	if m.ABIIndexLen == 0 {
+		return nil
+	}
+	var entry [indexEntrySize]byte
+	if _, err := index.ReadAt(entry[:], int64(m.ABIIndexLen-1)*indexEntrySize); err != nil {
+		return fmt.Errorf("%s: read committed entry %d: %w", index.Name(), m.ABIIndexLen-1, err)
+	}
+	offset := binary.LittleEndian.Uint64(entry[12:20])
+	var hdr [dataHeaderSize]byte
+	if _, err := data.ReadAt(hdr[:], int64(offset)); err != nil {
+		return fmt.Errorf("%w: %s: committed entry %d points at byte %d: %v", ErrNotCommitted, abiRoot, m.ABIIndexLen-1, offset, err)
+	}
+	if !bytes.Equal(hdr[0:12], entry[0:12]) {
+		return fmt.Errorf("%w: %s: the record at byte %d does not match committed entry %d", ErrNotCommitted, abiRoot, offset, m.ABIIndexLen-1)
+	}
+	if end := offset + dataHeaderSize + uint64(binary.LittleEndian.Uint32(hdr[12:16])); end > m.ABIDataEnd {
+		return fmt.Errorf("%w: %s: committed entry %d ends at byte %d, past the committed length %d", ErrNotCommitted, abiRoot, m.ABIIndexLen-1, end, m.ABIDataEnd)
+	}
+	return nil
 }
 
 // ManifestLimit reports the ABI entry count committed by the published view under coreRoot, re-reading it only when it changes.

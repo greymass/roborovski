@@ -7,11 +7,9 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 
-	"github.com/greymass/roborovski/libraries/abicache"
 	"github.com/greymass/roborovski/libraries/coremanifest"
 	"github.com/greymass/roborovski/libraries/corereader"
 	"github.com/greymass/roborovski/libraries/corestream"
@@ -43,36 +41,6 @@ func refusedFollowerFlags(cfg *Config) []string {
 	return refused
 }
 
-type abiHolder struct {
-	p atomic.Pointer[abicache.Reader]
-}
-
-func (h *abiHolder) get() *abicache.Reader { return h.p.Load() }
-
-// open opens the ABI cache once its files exist and bounds it by the follower's manifest.
-func (h *abiHolder) open(path string, store *follower.Store) {
-	if h.p.Load() != nil || store.Manifest() == nil {
-		return
-	}
-	r, err := abicache.NewReader(path)
-	if err != nil {
-		return
-	}
-	limit := func() (uint32, bool) {
-		if m := store.Manifest(); m != nil {
-			return m.ABIIndexLen, true
-		}
-		return 0, true
-	}
-	if err := r.SetLimit(limit); err != nil {
-		r.Close()
-		logger.Printf("warning", "ABI cache %s: %v", path, err)
-		return
-	}
-	h.p.Store(r)
-	logger.Printf("startup", "ABI cache: %s (bounded by the manifest)", path)
-}
-
 func runFollower(cfg *Config, serverConfig *server.Config) {
 	if refused := refusedFollowerFlags(cfg); len(refused) > 0 {
 		logger.Fatal("--read-only follows storage another process writes; it refuses %s", strings.Join(refused, ", "))
@@ -94,16 +62,10 @@ func runFollower(cfg *Config, serverConfig *server.Config) {
 	opts.DisableStatsReporter = true
 	store := follower.NewStore(cfg.Path, opts, follower.Hooks{})
 	defer store.Close()
-
-	var abis abiHolder
-	defer func() {
-		if r := abis.get(); r != nil {
-			r.Close()
-		}
-	}()
+	abis := store.FollowABI(abiPath)
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		doHandleRPC(serverConfig, store, abis.get(), w, r)
+		doHandleRPC(serverConfig, store, abis.Reader(), w, r)
 	})
 	var httpListeners []string
 	for _, addr := range []string{cfg.HTTPListen, cfg.HTTPSocket} {
@@ -175,7 +137,6 @@ func runFollower(cfg *Config, serverConfig *server.Config) {
 		if err == nil {
 			lastErr = ""
 		}
-		abis.open(abiPath, store)
 	}
 }
 
