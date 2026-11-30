@@ -37,7 +37,9 @@ For each host that ran a gate, live run or rehearsal:
 ## Fault and recovery gates
 
 - `roborovski_writer_gates.sh` run at the commits above: <log location>
-- Result per gate: <unit, crash, two_writers, restart, fork, cutover, rotation, go_gates, disk: pass or fail>
+- Result per gate: <unit, controls, crash, two_writers, restart, fork, cutover, rotation, go_gates, disk: pass or fail>
+- Content checks per gate: <from each gate log, the `coreverify passed through block` lines, the `kept ... blocks, ... ABI entries, ... ABI bytes` lines against each pre-fault reference, and the closing `stored block IDs ... match the block log` line>
+- Negative controls: <from `controls.log`, the three `failed as required` lines: ABI content altered without its index, committed block content damaged, incorrect block ID at a stored height>
 
 ## Parity
 
