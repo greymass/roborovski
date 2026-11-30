@@ -19,8 +19,8 @@ const DirectSliceSpan = 10000
 type Target string
 
 const (
-	TargetDirect Target = "direct"
-	TargetTrace  Target = "trace"
+	TargetDirect Target = "plugin"
+	TargetTrace  Target = "trace_api"
 )
 
 type Status string
@@ -249,7 +249,7 @@ func checkPaths(r *Report, o Options) bool {
 
 func checkGeometry(r *Report, o Options) {
 	if o.Target == TargetDirect && o.SliceSpan != DirectSliceSpan {
-		r.add("geometry", Fail, "direct ingestion requires %d-block slices, configured span is %d", DirectSliceSpan, o.SliceSpan)
+		r.add("geometry", Fail, "plugin mode requires %d-block slices, configured span is %d", DirectSliceSpan, o.SliceSpan)
 		return
 	}
 	x, err := appendlog.ScanSlices(o.CoreRoot, o.SliceSpan)
@@ -387,7 +387,7 @@ func checkSnapshot(r *Report, o Options) {
 		return
 	}
 	if head == 0 {
-		r.add("snapshot", Pass, "empty store; direct ingestion starts after snapshot block %d", s)
+		r.add("snapshot", Pass, "empty store; the writer plugin starts after snapshot block %d", s)
 		return
 	}
 	b, err := appendlog.BoundsAt(o.CoreRoot, o.SliceSpan, s)
@@ -421,10 +421,10 @@ func checkTrace(r *Report, o Options) {
 		r.add("trace input", Unknown, "cannot read trace files for block %d: %v", next, err)
 		return
 	case !ok:
-		r.add("trace input", Fail, "trace files do not hold block %d, where trace ingestion resumes%s", next, traceLayoutDetail(o, next))
+		r.add("trace input", Fail, "trace files do not hold block %d, where coreindex resumes%s", next, traceLayoutDetail(o, next))
 		return
 	}
-	r.add("trace input", Pass, "trace files hold block %d, where trace ingestion resumes", next)
+	r.add("trace input", Pass, "trace files hold block %d, where coreindex resumes", next)
 	if head > 0 {
 		checkTraceIdentity(r, o, head, b)
 	}

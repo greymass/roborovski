@@ -43,7 +43,7 @@ func refusedFollowerFlags(cfg *Config) []string {
 
 func runFollower(cfg *Config, serverConfig *server.Config) {
 	if refused := refusedFollowerFlags(cfg); len(refused) > 0 {
-		logger.Fatal("--read-only follows storage another process writes; it refuses %s", strings.Join(refused, ", "))
+		logger.Fatal("--read-only serves storage another process writes; it refuses %s", strings.Join(refused, ", "))
 	}
 	abiPath := cfg.ABIPath
 	if abiPath == "" {
@@ -53,7 +53,7 @@ func runFollower(cfg *Config, serverConfig *server.Config) {
 		logger.Fatal("Storage directory %s: %v", cfg.Path, err)
 	}
 
-	logger.Println("startup", "Follower mode (--read-only):")
+	logger.Println("startup", "Serving storage another process writes (--read-only):")
 	logger.Printf("startup", "  Core storage: %s (written by another process)", cfg.Path)
 	logger.Printf("startup", "  ABI cache:    %s", abiPath)
 	logger.Printf("startup", "  Published:    %s, polled every %v", coremanifest.PublishedPath(cfg.Path), followerPollInterval)
@@ -132,7 +132,7 @@ func runFollower(cfg *Config, serverConfig *server.Config) {
 		}
 		err := store.Poll()
 		if err != nil && err.Error() != lastErr {
-			logger.Printf("warning", "Follower poll: %v", err)
+			logger.Printf("warning", "Poll of the published view: %v", err)
 		}
 		lastErr = fmt.Sprint(err)
 		if err == nil {

@@ -1,6 +1,6 @@
 # Repair
 
-When part of core storage is wrong or damaged, you remove whole slices from the end of the store and let the writer rebuild them by replay. The retained history before the removed slices stays in place and stays readable while the rebuild runs. Repair covers core storage, its indexes and metadata, and the ABI cache; it works the same under either ingestion method.
+When part of core storage is wrong or damaged, you remove whole slices from the end of the store and let the writer rebuild them by replay. The retained history before the removed slices stays in place and stays readable while the rebuild runs. Repair covers core storage, its indexes and metadata, and the ABI cache; it works the same in either mode.
 
 ## Choose the boundary
 
@@ -16,7 +16,7 @@ This procedure is also how you repair the ABI cache. coreindex refuses `--rebuil
 
 1. **Record the published head** H from coreindex's `get_info`. The removed range is B+1 to H.
 
-2. **Stop the writer.** In direct ingestion stop nodeos; in trace ingestion stop coreindex. coreindex in follower mode keeps running.
+2. **Stop the writer.** In plugin mode stop nodeos; in trace_api mode stop coreindex. coreindex with `--read-only` keeps running.
 
 3. **Reset the store to B:**
 
@@ -28,8 +28,8 @@ This procedure is also how you repair the ABI cache. coreindex refuses `--rebuil
    Readers drop everything above B at once and keep serving history through B. If the command is interrupted, run it again or run `coreindex --recover`; see [Reset after a block](reset-after-block.md).
 
 4. **Start the writer from a snapshot at or below B.**
-   - Direct ingestion: start nodeos with the plugin on an empty data directory with `--snapshot`. nodeos replays from the snapshot, the plugin verifies and skips the blocks through B, and it appends from B+1 into live operation.
-   - Trace ingestion: start the trace-patched nodeos from the snapshot on an empty data directory, writing trace files from the snapshot onward, then start coreindex in trace ingestion. It appends from B+1.
+   - Plugin mode: start nodeos with the plugin on an empty data directory with `--snapshot`. nodeos replays from the snapshot, the plugin verifies and skips the blocks through B, and it appends from B+1 into live operation.
+   - trace_api mode: start the trace-patched nodeos from the snapshot on an empty data directory, writing trace files from the snapshot onward, then start coreindex in trace_api mode. It appends from B+1.
 
 5. **Watch the rebuild.** The published head climbs from B back to H and on into live operation. Blocks above the published head return not found until the rebuild reaches them, and corestream clients whose cursor lies above it wait and then continue.
 

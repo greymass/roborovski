@@ -102,7 +102,7 @@ func TestOperatorModes(t *testing.T) {
 	base := []string{"--index-storage", core, "--slice-size", "100"}
 	traces := t.TempDir()
 
-	out, code := run(t, bin, append(base, "--preflight", "--preflight-target", "trace", "--trace-dir", traces)...)
+	out, code := run(t, bin, append(base, "--preflight", "--preflight-target", "trace_api", "--trace-dir", traces)...)
 	var report preflight.Report
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatalf("preflight printed something other than its report: %v\n%s", err, out)
@@ -110,7 +110,7 @@ func TestOperatorModes(t *testing.T) {
 	if code != exitBlocked || report.Result != preflight.ResultBlocked || report.Boundary.Head != 350 || len(report.Blockers) != 1 {
 		t.Fatalf("preflight exit %d: %s", code, out)
 	}
-	if _, code := run(t, bin, append(base, "--preflight", "--preflight-target", "direct")...); code != exitBlocked {
+	if _, code := run(t, bin, append(base, "--preflight", "--preflight-target", "plugin")...); code != exitBlocked {
 		t.Fatalf("direct preflight on 100-block slices exited %d", code)
 	}
 
@@ -149,7 +149,7 @@ func TestOperatorModes(t *testing.T) {
 		t.Fatal("reset left slice 2")
 	}
 
-	out, code = run(t, bin, append(base, "--preflight", "--preflight-target", "trace", "--trace-dir", traces)...)
+	out, code = run(t, bin, append(base, "--preflight", "--preflight-target", "trace_api", "--trace-dir", traces)...)
 	if err := json.Unmarshal([]byte(out), &report); err != nil || report.Boundary.Head != 200 || report.Boundary.Epoch != 2 {
 		t.Fatalf("preflight after reset (exit %d): %s", code, out)
 	}

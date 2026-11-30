@@ -17,7 +17,7 @@ make verify   # Full validation
 
 ## Documentation
 
-Operators who run nodeos with `eosio::roborovski_writer_plugin`, or move a store between trace ingestion and direct ingestion, start at [docs/direct-ingestion](docs/direct-ingestion/README.md).
+Operators who run nodeos with `eosio::roborovski_writer_plugin`, or move a store between trace_api mode and plugin mode, start at [docs/direct-ingestion](docs/direct-ingestion/README.md).
 
 ## License
 

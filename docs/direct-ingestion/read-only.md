@@ -1,6 +1,6 @@
-# coreindex follower mode
+# coreindex with --read-only
 
-In direct ingestion you run coreindex with `--read-only` beside the nodeos that writes the store. coreindex then serves the store over its local files, HTTP, the ABI endpoints and corestream, exactly as it does in trace ingestion, and writes nothing in core storage or the ABI cache.
+In plugin mode you run coreindex with `--read-only` beside the nodeos that writes the store. coreindex then serves the store over its local files, HTTP, the ABI endpoints and corestream, exactly as it does in trace_api mode, and writes nothing in core storage or the ABI cache. The flag serves any store another process writes, so a second coreindex can also run with it beside a coreindex that writes the store in trace_api mode.
 
 ## Configuration
 
@@ -16,15 +16,15 @@ stream-socket = /run/roborovski/corestream.sock
 metrics-listen = 127.0.0.1:9402
 ```
 
-`index-storage` is the plugin's `roborovski-writer-dir` and `abi-source` is its `roborovski-writer-abi-dir`. The full file is [`examples/coreindex-follower.conf`](examples/coreindex-follower.conf).
+`index-storage` is the plugin's `roborovski-writer-dir` and `abi-source` is its `roborovski-writer-abi-dir`. The full file is [`examples/coreindex-read-only.conf`](examples/coreindex-read-only.conf).
 
-Follower mode refuses to start with any flag that writes or rebuilds storage: `--replay`, `--verify`, `--verify-only`, `--repair`, `--repair-slice`, `--repair-all`, `--rebuild-abis`, `--slice-download-url`, `--trace-cleanup-mode` and `--start-block`. It exits with one line naming each one it found:
+With `--read-only`, coreindex refuses to start with any flag that writes or rebuilds storage: `--replay`, `--verify`, `--verify-only`, `--repair`, `--repair-slice`, `--repair-all`, `--rebuild-abis`, `--slice-download-url`, `--trace-cleanup-mode` and `--start-block`. It exits with one line naming each one it found:
 
 ```
---read-only follows storage another process writes; it refuses --replay, --trace-cleanup-mode
+--read-only serves storage another process writes; it refuses --replay, --trace-cleanup-mode
 ```
 
-Remove those flags from the follower's configuration. The trace-ingestion settings (`trace-dir`, `stride`, `workers`, `zstd`) are ignored in follower mode, so one file can serve both modes during a cutover once `read-only` is the only line that changes.
+Remove those flags from its configuration. The trace_api-mode settings (`trace-dir`, `stride`, `workers`, `zstd`) are ignored with `--read-only`, so one file can serve coreindex in both modes during a cutover once `read-only` is the only line that changes.
 
 ## Start order
 
@@ -36,7 +36,7 @@ coreindex can start before nodeos has committed anything. It opens its listeners
 
 ## Readiness
 
-`/v1/chain/get_info` and `/v1/history/get_info` report the follower's state:
+`/v1/chain/get_info` and `/v1/history/get_info` report coreindex's state:
 
 | `state` | HTTP status | Meaning |
 |---------|-------------|---------|
@@ -46,7 +46,7 @@ coreindex can start before nodeos has committed anything. It opens its listeners
 
 A ready response also carries `committed_head_block_num`, the manifest's `epoch` and `manifest_age_seconds`, the time since the writer last published. Every info response carries `started_at_us`, the process start time in Unix microseconds, which changes only when coreindex restarts. When nodeos stops, coreindex keeps serving the last published view and `manifest_age_seconds` grows; alert on it the way you would on a stalled head.
 
-coreindex serves the ABI cache at `abi-source` only while it belongs to the followed store and holds everything the published view commits. On every poll it checks that the cache's `store.binding` names the same store UUIDs and chain ID as the core storage's binding and the manifest, and that `abis.dat` and `abis.index` reach the committed lengths with the last committed record in place. The info response carries `abi_path` and `abi_state`, which is `ready` or `not_ready`; while the cache is not served it also carries `abi_error`, naming the path and the mismatch, and the ABI endpoints answer 503 with the same message. A refused ABI cache leaves `state` and the served core history unchanged. Point `abi-source` at the plugin's `roborovski-writer-abi-dir`, or restore the cache that belongs to the store, and coreindex serves it from the next poll.
+coreindex serves the ABI cache at `abi-source` only while it belongs to the store it serves and holds everything the published view commits. On every poll it checks that the cache's `store.binding` names the same store UUIDs and chain ID as the core storage's binding and the manifest, and that `abis.dat` and `abis.index` reach the committed lengths with the last committed record in place. The info response carries `abi_path` and `abi_state`, which is `ready` or `not_ready`; while the cache is not served it also carries `abi_error`, naming the path and the mismatch, and the ABI endpoints answer 503 with the same message. A refused ABI cache leaves `state` and the served core history unchanged. Point `abi-source` at the plugin's `roborovski-writer-abi-dir`, or restore the cache that belongs to the store, and coreindex serves it from the next poll.
 
 `head_uncertain` clears once a writer has recovered the store. Start nodeos again, and the plugin recovers it at startup. When nodeos cannot start, run [`coreindex --recover`](recover.md) on the store.
 
@@ -62,11 +62,11 @@ With `metrics-listen` set, coreindex exposes `/metrics`:
 | `coreindex_head_uncertain` | 1 in the `head_uncertain` state. |
 | `coreindex_commit_to_serve_seconds` | Histogram of the time from a commit to coreindex serving it. |
 
-actionindex and txindex expose `actionindex_indexed_head_block` and `txindex_indexed_head_block`. The same coreindex gauges exist in trace ingestion, where coreindex commits and serves the same head.
+actionindex and txindex expose `actionindex_indexed_head_block` and `txindex_indexed_head_block`. The same coreindex gauges exist in trace_api mode, where coreindex commits and serves the same head.
 
 ## Consumers
 
-actionindex and txindex read core storage and the ABI cache directly, or follow corestream (actionindex through `--sync-source`, txindex through a `stream://` history source). Both work unchanged in follower mode once they run the release's binaries, which bound every read by `control/published`. Reading files directly, each takes core storage, the ABI cache and its own index directory:
+actionindex and txindex read core storage and the ABI cache directly, or follow corestream (actionindex through `--sync-source`, txindex through a `stream://` history source). Both work unchanged in plugin mode once they run the release's binaries, which bound every read by `control/published`. Reading files directly, each takes core storage, the ABI cache and its own index directory:
 
 ```bash
 actionindex --history-source /data/roborovski/core --abi-source /data/roborovski/core/abis --index-storage /data/roborovski/actionindex

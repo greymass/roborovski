@@ -1,6 +1,6 @@
 # Core storage publication format
 
-This document defines the files that make core storage and the ABI cache safe to follow while one process writes them. Every writer of core storage implements it: coreindex in trace ingestion, and the nodeos `roborovski_writer_plugin` in direct ingestion. All integers are little-endian. Every checksum is CRC32C (Castagnoli) over the bytes that precede it.
+This document defines the files that make core storage and the ABI cache safe to follow while one process writes them. Every writer of core storage implements it: coreindex in trace_api mode, and the nodeos `roborovski_writer_plugin` in plugin mode. All integers are little-endian. Every checksum is CRC32C (Castagnoli) over the bytes that precede it.
 
 ## Files
 
@@ -88,4 +88,4 @@ A store written before this format has no manifest. The first writer to open it 
 
 ## Writer lock
 
-The writer holds an exclusive lock on `writer.lock` in the core root and then the ABI root for the life of the process, so the kernel releases both when the process dies. On Linux the lock is an open file description lock (`F_OFD_SETLK`, write lock over the whole file). A follower tests whether a writer is running with `F_OFD_GETLK`, which never takes the lock and never delays a writer. Other platforms, used for development only, fall back to `flock`.
+The writer holds an exclusive lock on `writer.lock` in the core root and then the ABI root for the life of the process, so the kernel releases both when the process dies. On Linux the lock is an open file description lock (`F_OFD_SETLK`, write lock over the whole file). A reader tests whether a writer is running with `F_OFD_GETLK`, which never takes the lock and never delays a writer. Other platforms, used for development only, fall back to `flock`.

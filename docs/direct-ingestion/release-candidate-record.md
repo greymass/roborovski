@@ -31,7 +31,7 @@ For each host that ran a gate, live run or rehearsal:
 ## Configuration
 
 - nodeos config.ini: <attached file>
-- coreindex configuration, follower and trace: <attached files>
+- coreindex configuration, read-only and trace_api mode: <attached files>
 - Snapshots used, with SHA-256: <file, block, hash>
 
 ## Fault and recovery gates
@@ -43,19 +43,19 @@ For each host that ran a gate, live run or rehearsal:
 
 ## Parity
 
-- Jungle4 comparison with trace-ingestion history: <report link, requested window, `blocks_requested` and `blocks_compared` (equal), per-case counts, differences and their causes>
+- Jungle4 comparison with trace_api-mode history: <report link, requested window, `blocks_requested` and `blocks_compared` (equal), per-case counts, differences and their causes>
 - Vaulta corpus and heavy-block replays: <report link, requested window, `blocks_requested` and `blocks_compared` (equal), per-case counts>
 
 ## Live runs
 
 - Jungle4, 72 hours after catch-up: <coreverify live-probe report, share of blocks within one second per path>
-- Vaulta, 7 days after catch-up: <coreverify live-probe report, parity against the production trace-ingestion store over the same range>
-- Replay throughput against trace ingestion: <blocks per second, recorded for comparison>
+- Vaulta, 7 days after catch-up: <coreverify live-probe report, parity against the production trace_api-mode store over the same range>
+- Replay throughput against trace_api mode: <blocks per second, recorded for comparison>
 
 ## Cutover rehearsal
 
 - Store seeded from: <slice source, range>
-- Trace to direct, direct to trace, trace to direct: <for each: pause length, preflight report, coreverify output>
+- trace_api to plugin, plugin to trace_api, trace_api to plugin: <for each: pause length, preflight report, coreverify output>
 - Consumers: <actionindex and txindex indexed heads across each handoff>
 
 ## Sign-off

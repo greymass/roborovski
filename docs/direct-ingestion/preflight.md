@@ -8,24 +8,24 @@ Before handing the store to nodeos with the plugin, pass the snapshot nodeos wil
 
 ```bash
 spring-util snapshot info /data/snapshots/snapshot-24849000.bin > /tmp/snapshot-info.json
-coreindex --preflight --preflight-target direct \
+coreindex --preflight --preflight-target plugin \
   --index-storage /data/roborovski/core \
   --abi-source /data/roborovski/core/abis \
   --chain-id <chain id> \
   --snapshot-info /tmp/snapshot-info.json
 ```
 
-Before handing the store back to trace ingestion, pass the trace directory coreindex will read and its stride:
+Before handing the store back to trace_api mode, pass the trace directory coreindex will read and its stride:
 
 ```bash
-coreindex --preflight --preflight-target trace \
+coreindex --preflight --preflight-target trace_api \
   --index-storage /data/roborovski/core \
   --abi-source /data/roborovski/core/abis \
   --chain-id <chain id> \
   --trace-dir /data/nodeos/traces --stride 10000
 ```
 
-`--stride` must equal the trace nodeos's `trace-slice-stride`. With a different stride coreindex looks for trace files under the wrong names.
+`--stride` must equal the trace_api nodeos's `trace-slice-stride`. With a different stride coreindex looks for trace files under the wrong names.
 
 ## Exit status
 
@@ -42,17 +42,17 @@ The report names the `boundary` it inspected (the published `head`, `head_id`, `
 | Check | What it establishes |
 |-------|---------------------|
 | `paths` | Core storage and the ABI cache exist and are separate directories. |
-| `geometry` | Slices are 10,000 blocks, as direct ingestion requires. |
+| `geometry` | Slices are 10,000 blocks, as plugin mode requires. |
 | `binding` | Core storage and the ABI cache belong to the same store. A pair that a writer stopped writing between its two files passes, and the next writer completes it. |
 | `manifest` | The manifest is readable and its checksum holds. |
 | `head` | The head record matches the manifest's block number and block ID. |
 | `abi cache` | The ABI cache holds at least what the manifest commits. |
 | `writer` | Whether a writer is running. A running writer passes, because the handoff stops it. |
-| `chain` | The store's chain ID matches `--chain-id` and, for direct ingestion, the snapshot's. |
-| `snapshot` | Direct ingestion: the snapshot is at or below the head, and its block ID matches the block core storage holds at that height. nodeos then verifies the blocks between the snapshot and the head, skips them, and appends from the next block. |
-| `block source` | Direct ingestion: reported as unestablished, because nodeos needs the blocks between the snapshot and the head from its blocks log or its peers and the preflight cannot see either. |
-| `trace input` | Trace ingestion: the trace directory holds the block after the head. |
-| `trace identity` | Trace ingestion: the trace block after the head names the head's block ID as its parent, and a trace block at the head height, when the trace files hold one, has the head's block ID. |
+| `chain` | The store's chain ID matches `--chain-id` and, for plugin mode, the snapshot's. |
+| `snapshot` | Plugin mode: the snapshot is at or below the head, and its block ID matches the block core storage holds at that height. nodeos then verifies the blocks between the snapshot and the head, skips them, and appends from the next block. |
+| `block source` | Plugin mode: reported as unestablished, because nodeos needs the blocks between the snapshot and the head from its blocks log or its peers and the preflight cannot see either. |
+| `trace input` | trace_api mode: the trace directory holds the block after the head. |
+| `trace identity` | trace_api mode: the trace block after the head names the head's block ID as its parent, and a trace block at the head height, when the trace files hold one, has the head's block ID. |
 
 A store written before the release has no manifest yet. Its report sets `boundary.adoption` and inspects the head that a release writer would adopt at its first start. The `manifest` check fails with the writer's own reason when the writer would refuse to adopt the store, as described in [Recover](recover.md).
 

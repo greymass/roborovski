@@ -8,7 +8,7 @@ coreindex --reset-after-block 24850000 \
   --abi-source /data/roborovski/core/abis
 ```
 
-Stop the writer first; the reset takes both writer locks. coreindex in follower mode keeps running and keeps serving retained history.
+Stop the writer first; the reset takes both writer locks. coreindex with `--read-only` keeps running and keeps serving retained history.
 
 ## Steps
 

@@ -95,7 +95,7 @@ func traceStartError(conf *tracereader.Config, block uint32) error {
 		return nil
 	}
 	if l.Lowest > block {
-		return fmt.Errorf("trace files in %s start at block %d, above block %d where trace ingestion resumes, so they will never hold it; start the trace nodeos from a snapshot at or below block %d, or return to direct ingestion",
+		return fmt.Errorf("trace files in %s start at block %d, above block %d where coreindex resumes, so they will never hold it; start the trace_api nodeos from a snapshot at or below block %d, or return to plugin mode",
 			conf.Dir, l.Lowest, block, block-1)
 	}
 	if l.Lowest == 0 {

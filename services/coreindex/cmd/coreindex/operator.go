@@ -110,7 +110,7 @@ func runPreflight(cfg *Config, traceConfig *tracereader.Config) {
 		}
 	case preflight.TargetTrace:
 		if cfg.SnapshotInfo != "" {
-			logger.Fatal("--snapshot-info applies to --preflight-target direct")
+			logger.Fatal("--snapshot-info applies to --preflight-target plugin")
 		}
 		o.TraceBlock = traceBlockReader(traceConfig)
 		o.TraceLayout = func() (preflight.TraceLayout, error) {
@@ -118,7 +118,7 @@ func runPreflight(cfg *Config, traceConfig *tracereader.Config) {
 			return preflight.TraceLayout{Dir: traceConfig.Dir, Stride: traceConfig.Stride, Strides: l.Strides, Lowest: l.Lowest}, err
 		}
 	default:
-		logger.Fatal("--preflight needs --preflight-target direct or --preflight-target trace")
+		logger.Fatal("--preflight needs --preflight-target plugin or --preflight-target trace_api")
 	}
 	report := preflight.Run(o)
 	out, err := json.MarshalIndent(report, "", "  ")

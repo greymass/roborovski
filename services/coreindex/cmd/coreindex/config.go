@@ -27,7 +27,7 @@ type Config struct {
 	ProfileInterval  int    `name:"profile-interval" default:"60" help:"Profile logging interval in seconds"`
 	Prefetchers      int    `default:"4" help:"Parallel prefetch goroutines for reading trace files"`
 	QueryTrace       bool   `name:"query-trace" help:"Enable query tracing to log API performance per request"`
-	ReadOnly         bool   `name:"read-only" help:"Run in read-only mode (no syncing)"`
+	ReadOnly         bool   `name:"read-only" help:"Serve core storage and the ABI cache that another process writes, and write nothing"`
 
 	HTTPListen    string `name:"http-listen" default:":9400" help:"HTTP API TCP address (use 'none' to disable)"`
 	HTTPSocket    string `name:"http-socket" default:"./coreindex.sock" help:"HTTP API unix socket (use 'none' to disable)"`
@@ -58,8 +58,8 @@ type Config struct {
 	RepairAll   bool `name:"repair-all" help:"Scan all slices and repair any with invalid indexes"`
 
 	Preflight       bool   `help:"Check storage and the replacement writer's inputs without changing anything, print a JSON report, then exit"`
-	PreflightTarget string `name:"preflight-target" help:"Ingestion method --preflight checks for: 'direct' or 'trace'"`
-	SnapshotInfo    string `name:"snapshot-info" help:"JSON printed by 'spring-util snapshot info' for the snapshot direct ingestion starts from"`
+	PreflightTarget string `name:"preflight-target" help:"Mode --preflight checks the store for: 'plugin' or 'trace_api'"`
+	SnapshotInfo    string `name:"snapshot-info" help:"JSON printed by 'spring-util snapshot info' for the snapshot the writer plugin starts from"`
 	Recover         bool   `help:"Take both writer locks, truncate core storage and the ABI cache to the manifest, then exit"`
 	ResetAfterBlock int    `name:"reset-after-block" default:"-1" help:"Remove every slice above block N, the last block of a slice, under a new manifest epoch, then exit"`
 

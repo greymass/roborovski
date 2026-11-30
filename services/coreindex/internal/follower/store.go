@@ -202,7 +202,7 @@ func epochOf(m *coremanifest.Manifest) uint64 {
 func (s *Store) setState(st State) {
 	prev := State(s.state.Swap(int32(st)))
 	if prev != st {
-		logger.Printf("sync", "Follower state: %s -> %s", prev, st)
+		logger.Printf("sync", "Serving state: %s -> %s", prev, st)
 	}
 	if st == Uncertain {
 		metricHeadUncertain.Set(1)

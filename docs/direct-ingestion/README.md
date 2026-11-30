@@ -1,11 +1,11 @@
-# Direct ingestion
+# Plugin mode and trace_api mode
 
-Operators can fill Roborovski core storage and the ABI cache in two ways, and can move an existing store from one to the other in either direction. Both write the same files, so actionindex, txindex and other consumers read the store the same way under either method.
+Operators can fill Roborovski core storage and the ABI cache in two ways, and can move an existing store from one to the other in either direction. Both write the same files, so actionindex, txindex and other consumers read the store the same way in either mode.
 
-- **Trace ingestion.** nodeos, built with the Roborovski trace patch, writes trace files through its trace_api plugin, and coreindex converts them into core storage and the ABI cache.
-- **Direct ingestion.** nodeos, built with `eosio::roborovski_writer_plugin` from `greymass/spring`, writes core storage and the ABI cache itself. coreindex runs in follower mode and serves what nodeos commits.
+- **trace_api mode.** nodeos, built with the Roborovski trace patch, writes trace files through its trace_api plugin, and coreindex converts them into core storage and the ABI cache.
+- **Plugin mode.** nodeos, built with `eosio::roborovski_writer_plugin` from `greymass/spring`, writes core storage and the ABI cache itself. coreindex runs with `--read-only` and serves what nodeos commits.
 
-Whichever process writes the store is the **writer**: coreindex in trace ingestion, nodeos in direct ingestion. Only one writer owns a store at a time; each writer locks the core storage and ABI directories, and a second writer refuses to start.
+Whichever process writes the store is the **writer**: coreindex in trace_api mode, nodeos in plugin mode. Only one writer owns a store at a time; each writer locks the core storage and ABI directories, and a second writer refuses to start.
 
 ## Heads
 
@@ -19,9 +19,9 @@ The release's availability target is that 99% of newly irreversible blocks reach
 
 ## Pages
 
-- [coreindex follower mode](follower.md): run coreindex beside a nodeos that writes the store.
+- [coreindex with --read-only](read-only.md): run coreindex beside a nodeos that writes the store.
 - [Preflight](preflight.md): check a store and the replacement writer's inputs before a cutover.
-- [Cutover](cutover.md): move a store from trace ingestion to direct ingestion and back.
+- [Cutover](cutover.md): move a store from trace_api mode to plugin mode and back.
 - [Repair](repair.md): remove a suffix of slices and rebuild it by replay.
 - [Recover](recover.md): bring a crashed store back to its last commit without nodeos.
 - [Reset after a block](reset-after-block.md): the command repair uses to remove slices.
@@ -36,13 +36,13 @@ A release pairs one `greymass/spring` commit with one `greymass/roborovski` comm
 
 ## Deployment boundary
 
-nodeos, coreindex and the consumers that read files share one Linux server, with core storage, the ABI cache and the plugin's buffer on its local filesystems. The release is qualified on Ubuntu 22.04 x86_64. Core storage uses 10,000-block slices; direct ingestion refuses any other slice size.
+nodeos, coreindex and the consumers that read files share one Linux server, with core storage, the ABI cache and the plugin's buffer on its local filesystems. The release is qualified on Ubuntu 22.04 x86_64. Core storage uses 10,000-block slices; plugin mode refuses any other slice size.
 
 ## Example configurations
 
-- [`examples/coreindex-follower.conf`](examples/coreindex-follower.conf): coreindex in follower mode for direct ingestion.
-- [`examples/coreindex-trace.conf`](examples/coreindex-trace.conf): coreindex writing the store in trace ingestion.
-- [`examples/nodeos-trace.ini`](examples/nodeos-trace.ini): the trace_api settings of a trace-ingestion nodeos.
+- [`examples/coreindex-read-only.conf`](examples/coreindex-read-only.conf): coreindex with `--read-only` in plugin mode.
+- [`examples/coreindex-trace.conf`](examples/coreindex-trace.conf): coreindex writing the store in trace_api mode.
+- [`examples/nodeos-trace.ini`](examples/nodeos-trace.ini): the trace_api settings of a trace_api-mode nodeos.
 - `plugins/roborovski_writer_plugin/examples/config.ini` in `greymass/spring`: nodeos with the plugin.
 
 coreindex reads `--config <file>`, or `./config.ini` in its working directory when that file exists. Each line is `name = value` with the flag's name, and `#` starts a comment.
