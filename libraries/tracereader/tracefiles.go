@@ -291,23 +291,18 @@ func GetInfo(conf *Config) (GetInfoResponse, error) {
 	if lastKnownFile != "" && dirMatch {
 		lastSlice = lastKnownFile
 
-		if len(lastKnownFile) >= 37 && lastKnownFile[:12] == "trace_index_" {
-			upperStr := lastKnownFile[23:33]
-
-			if upperBlock, err := strconv.ParseUint(upperStr, 10, 32); err == nil {
-				nextLower := upperBlock
-				nextUpper := nextLower + uint64(conf.Stride)
-				nextFile := fmt.Sprintf("trace_index_%010d-%010d.log", nextLower, nextUpper)
-
-				fullPath := fmt.Sprintf("%s/%s", conf.Dir, nextFile)
-				_, statErr := os.Stat(fullPath)
-
-				if statErr == nil {
-					lastSlice = nextFile
-					if conf.Debug {
-						logger.Printf("debug", "GetInfo: detected new stride file %s", nextFile)
-					}
-				}
+		for len(lastSlice) >= 37 && lastSlice[:12] == "trace_index_" {
+			upperBlock, err := strconv.ParseUint(lastSlice[23:33], 10, 32)
+			if err != nil {
+				break
+			}
+			nextFile := fmt.Sprintf("trace_index_%010d-%010d.log", upperBlock, upperBlock+uint64(conf.Stride))
+			if _, statErr := os.Stat(fmt.Sprintf("%s/%s", conf.Dir, nextFile)); statErr != nil {
+				break
+			}
+			lastSlice = nextFile
+			if conf.Debug {
+				logger.Printf("debug", "GetInfo: detected new stride file %s", nextFile)
 			}
 		}
 	}

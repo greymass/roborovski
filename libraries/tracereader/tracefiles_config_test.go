@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // =============================================================================
@@ -604,3 +606,31 @@ func TestOpenSliceIndex_PartialHeader(t *testing.T) {
 }
 
 // =============================================================================
+
+func TestGetInfo_SkipsAheadOverSeveralNewStrides(t *testing.T) {
+	tmpDir := t.TempDir()
+	conf := &Config{Stride: 500, Dir: tmpDir}
+
+	if err := createTestIndexFile(filepath.Join(tmpDir, "trace_index_0000000000-0000000500.log"), 499, 499); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GetInfo(conf); err != nil {
+		t.Fatal(err)
+	}
+
+	for lo := uint32(500); lo < 2000; lo += 500 {
+		name := fmt.Sprintf("trace_index_%010d-%010d.log", lo, lo+500)
+		if err := createTestIndexFile(filepath.Join(tmpDir, name), lo+499, lo+499); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(getInfoCacheTTL + 50*time.Millisecond)
+
+	info, err := GetInfo(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Head != 1999 || info.Lib != 1999 {
+		t.Errorf("GetInfo() = %+v, want head and LIB 1999 from the newest stride", info)
+	}
+}
