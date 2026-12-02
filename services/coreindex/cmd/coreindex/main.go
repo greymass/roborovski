@@ -2147,10 +2147,21 @@ func main() {
 	armWriterFaults(store, publisher)
 
 	follower.RecordWriterCommit(committed.Head)
+	cleaner := newTraceCleaner(cfg)
+	var cleanHead atomic.Uint32
+	cleanWake := make(chan struct{}, 1)
 	commit := func() error {
 		_, err := publisher.Commit(store, abiWriter)
 		if err == nil {
-			follower.RecordWriterCommit(publisher.Manifest().Head)
+			head := publisher.Manifest().Head
+			follower.RecordWriterCommit(head)
+			if cleaner != nil {
+				cleanHead.Store(head)
+				select {
+				case cleanWake <- struct{}{}:
+				default:
+				}
+			}
 		}
 		return err
 	}
@@ -2298,6 +2309,15 @@ func main() {
 	exit := false
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	if cleaner != nil {
+		cleanHead.Store(publisher.Manifest().Head)
+		select {
+		case cleanWake <- struct{}{}:
+		default:
+		}
+		go runTraceCleaner(ctx, cleaner, &cleanHead, cleanWake)
+	}
 
 	signalChan := make(chan os.Signal, 1)
 	signal.Notify(signalChan, os.Interrupt, syscall.SIGTERM)
