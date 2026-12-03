@@ -484,6 +484,8 @@ func handleRPC(
 	path := r.URL.Path
 
 	switch {
+	case path == "/health":
+		internal.HandleHealth(indexes, w)
 	case path == "/openapi.json" || path == "/openapi.yaml":
 		internal.HandleOpenAPI(cfg.DebugEndpoints, w, r)
 	case path == "/v1/history/get_actions":

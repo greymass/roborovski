@@ -105,6 +105,11 @@ func (idx *TrxIndex) SaveMeta() error {
 	return idx.meta.Save(filepath.Join(idx.basePath, "meta.json"))
 }
 
+func (idx *TrxIndex) CheckStore() error {
+	_, err := os.ReadFile(filepath.Join(idx.basePath, "meta.json"))
+	return err
+}
+
 func (idx *TrxIndex) GetMeta() *IndexMeta {
 	idx.metaMu.RLock()
 	defer idx.metaMu.RUnlock()

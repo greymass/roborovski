@@ -43,6 +43,8 @@ func (s *RPCServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 
 	switch {
+	case path == "/health":
+		s.handleHealth(w)
 	case path == "/openapi.json" || path == "/openapi.yaml":
 		handleOpenAPI(w, r)
 	case path == "/v1/history/get_transaction":
@@ -372,6 +374,15 @@ func (s *RPCServer) handleGetTransactionStatus(w http.ResponseWriter, r *http.Re
 	}
 
 	s.writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *RPCServer) handleHealth(w http.ResponseWriter) {
+	if err := s.idx.CheckStore(); err != nil {
+		logger.Printf("http", "Health check store read failed: %v", err)
+		s.writeError(w, http.StatusServiceUnavailable, "store read failed")
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (s *RPCServer) writeJSON(w http.ResponseWriter, status int, data any) {
