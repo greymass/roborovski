@@ -19,7 +19,6 @@ import (
 	"github.com/greymass/roborovski/services/apiproxy/internal/openapi"
 	"github.com/greymass/roborovski/services/apiproxy/internal/proxy"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"github.com/sony/gobreaker"
 )
 
 var Version = "dev"
@@ -82,21 +81,15 @@ func main() {
 		60*time.Second,
 	)
 
-	for _, route := range cfg.Routes {
-		cbSettings := gobreaker.Settings{
-			Name:        route.Path,
-			MaxRequests: uint32(cfg.CircuitBreakerMaxRequests),
-			Interval:    time.Duration(cfg.CircuitBreakerTimeout) * time.Second,
-			Timeout:     time.Duration(cfg.CircuitBreakerTimeout) * time.Second,
-			ReadyToTrip: func(counts gobreaker.Counts) bool {
-				failureRatio := float64(counts.TotalFailures) / float64(counts.Requests)
-				return counts.Requests >= 3 && failureRatio >= 0.6
-			},
-		}
+	circuitSettings := proxy.CircuitSettings{
+		Threshold:    cfg.CircuitBreakerThreshold,
+		OpenDuration: time.Duration(cfg.CircuitBreakerOpenDuration) * time.Second,
+	}
 
+	for _, route := range cfg.Routes {
 		validatorCfg := proxy.GetDefaultValidator(route.Path, route.Suffix)
 
-		if err := proxyHandler.AddBackend(route.Path, route.Suffix, route.Backend, route.Timeout, route.CacheDuration, validatorCfg, cbSettings); err != nil {
+		if err := proxyHandler.AddBackend(route.Path, route.Suffix, route.Backend, route.Timeout, route.CacheDuration, validatorCfg, circuitSettings); err != nil {
 			logger.Fatal("Failed to add backend for %s: %v", route.Path, err)
 		}
 

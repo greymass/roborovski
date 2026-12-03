@@ -38,9 +38,8 @@ type Config struct {
 	GlobalTimeout         int `name:"global-timeout" default:"30" help:"Global timeout in seconds"`
 	MaxConcurrentRequests int `name:"max-concurrent-requests" default:"10000" help:"Max concurrent requests"`
 
-	CircuitBreakerThreshold   int `name:"circuit-breaker-threshold" default:"5" help:"Circuit breaker failure threshold"`
-	CircuitBreakerTimeout     int `name:"circuit-breaker-timeout" default:"60" help:"Circuit breaker timeout in seconds"`
-	CircuitBreakerMaxRequests int `name:"circuit-breaker-max-requests" default:"10" help:"Circuit breaker max requests in half-open state"`
+	CircuitBreakerThreshold    int `name:"circuit-breaker-threshold" default:"5" help:"Consecutive backend failures that open the backend's circuit"`
+	CircuitBreakerOpenDuration int `name:"circuit-breaker-open-duration" default:"10" help:"Seconds a circuit stays open before health probes can close it"`
 
 	Routes []RouteConfig `sections:"route"`
 }
@@ -106,6 +105,12 @@ func (c *Config) Validate() error {
 	}
 	if c.MaxConcurrentRequests <= 0 {
 		return fmt.Errorf("max-concurrent-requests must be > 0")
+	}
+	if c.CircuitBreakerThreshold <= 0 {
+		return fmt.Errorf("circuit-breaker-threshold must be > 0")
+	}
+	if c.CircuitBreakerOpenDuration <= 0 {
+		return fmt.Errorf("circuit-breaker-open-duration must be > 0")
 	}
 
 	return nil

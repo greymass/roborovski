@@ -4,15 +4,17 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/greymass/roborovski/libraries/server"
 	"github.com/greymass/roborovski/services/apiproxy/internal/metrics"
-	"github.com/sony/gobreaker"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -23,28 +25,32 @@ type route struct {
 }
 
 type Backend struct {
-	URL            *url.URL
-	ReverseProxy   *httputil.ReverseProxy
-	CircuitBreaker *gobreaker.CircuitBreaker
-	Transport      *http.Transport
-	CacheDuration  time.Duration
-	Validator      *RouteValidator
+	URL           *url.URL
+	ReverseProxy  *httputil.ReverseProxy
+	Circuit       *Circuit
+	Transport     *http.Transport
+	CacheDuration time.Duration
+	Validator     *RouteValidator
 }
+
+type outcomeKey struct{}
 
 type Proxy struct {
 	routes       []route
+	circuits     map[string]*Circuit
 	singleflight *singleflight.Group
 	cache        *Cache
 }
 
 func NewProxy(cacheEnabled bool) *Proxy {
 	return &Proxy{
+		circuits:     make(map[string]*Circuit),
 		singleflight: &singleflight.Group{},
 		cache:        NewCache(cacheEnabled),
 	}
 }
 
-func (p *Proxy) AddBackend(path, suffix, backend string, timeout int, cacheDuration int, validatorCfg *ValidatorConfig, cbSettings gobreaker.Settings) error {
+func (p *Proxy) AddBackend(path, suffix, backend string, timeout int, cacheDuration int, validatorCfg *ValidatorConfig, circuitSettings CircuitSettings) error {
 	parsedURL, err := url.Parse(backend)
 	if err != nil {
 		return fmt.Errorf("invalid backend URL %s: %w", backend, err)
@@ -84,24 +90,41 @@ func (p *Proxy) AddBackend(path, suffix, backend string, timeout int, cacheDurat
 			req.Host = req.URL.Host
 		},
 		Transport: transport,
+		ModifyResponse: func(resp *http.Response) error {
+			if outcome, ok := resp.Request.Context().Value(outcomeKey{}).(*Outcome); ok {
+				*outcome = classifyStatus(resp.StatusCode)
+			}
+			return nil
+		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if outcome, ok := r.Context().Value(outcomeKey{}).(*Outcome); ok {
+				*outcome = classifyError(r.Context(), err)
+			}
 			log.Printf("Proxy error for %s: %v", path, err)
 			http.Error(w, "Bad Gateway", http.StatusBadGateway)
 		},
 	}
 
-	cb := gobreaker.NewCircuitBreaker(cbSettings)
+	circuit, ok := p.circuits[backend]
+	if !ok {
+		probeBase := parsedURL.Scheme + "://" + parsedURL.Host
+		if parsedURL.Scheme == "unix" {
+			probeBase = "http://unix"
+		}
+		circuit = NewCircuit(backend, circuitSettings, healthProbe(&http.Client{Transport: transport}, probeBase))
+		p.circuits[backend] = circuit
+	}
 
 	p.routes = append(p.routes, route{
 		Path:   path,
 		Suffix: suffix,
 		Backend: &Backend{
-			URL:            parsedURL,
-			ReverseProxy:   reverseProxy,
-			CircuitBreaker: cb,
-			Transport:      transport,
-			CacheDuration:  time.Duration(cacheDuration) * time.Second,
-			Validator:      NewRouteValidator(validatorCfg),
+			URL:           parsedURL,
+			ReverseProxy:  reverseProxy,
+			Circuit:       circuit,
+			Transport:     transport,
+			CacheDuration: time.Duration(cacheDuration) * time.Second,
+			Validator:     NewRouteValidator(validatorCfg),
 		},
 	})
 
@@ -187,7 +210,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		log.Printf("CACHE MISS: %s %s", r.Method, r.URL.Path)
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	if retryAfter, ok := backend.Circuit.Allow(); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(retryAfter.Seconds())))))
+		server.WriteError(w, http.StatusServiceUnavailable, "backend unavailable")
+		return
+	}
+
+	outcome := OutcomeSuccess
+	ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), outcomeKey{}, &outcome), 30*time.Second)
 	defer cancel()
 	r = r.WithContext(ctx)
 
@@ -202,15 +232,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		responseWriter = w
 	}
 
-	_, err = backend.CircuitBreaker.Execute(func() (interface{}, error) {
-		backend.ReverseProxy.ServeHTTP(responseWriter, r)
-		return nil, nil
-	})
+	backend.ReverseProxy.ServeHTTP(responseWriter, r)
 
-	if err != nil {
-		log.Printf("Circuit breaker error: %v", err)
-		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
-		return
+	if outcome == OutcomeSuspect {
+		go backend.Circuit.Confirm()
+	} else {
+		backend.Circuit.Record(outcome)
 	}
 
 	if cacheEnabled && crw != nil && crw.statusCode >= 200 && crw.statusCode < 300 {
