@@ -49,7 +49,11 @@ func loadConfig(configPath string) (*Config, error) {
 	if configPath != "" {
 		args = []string{"-config", configPath}
 	}
-	if err := config.Load(cfg, args); err != nil {
+	if err := config.LoadWithOptions(cfg, args, &config.LoadOptions{
+		ConfigFlag:    "config",
+		DefaultConfig: "./config.ini",
+		StrictINI:     true,
+	}); err != nil {
 		return nil, err
 	}
 

@@ -5,6 +5,8 @@ import (
 	"math"
 	"os"
 	"time"
+
+	"github.com/greymass/roborovski/libraries/config"
 )
 
 type Config struct {
@@ -117,4 +119,16 @@ func (c *Config) GetLogInterval() time.Duration {
 		return secs
 	}
 	return 3 * time.Second
+}
+
+func loadConfig(args []string) (*Config, error) {
+	cfg := &Config{}
+	if err := config.LoadWithOptions(cfg, args, &config.LoadOptions{
+		ConfigFlag:    "config",
+		DefaultConfig: "./config.ini",
+		StrictINI:     true,
+	}); err != nil {
+		return nil, err
+	}
+	return cfg, nil
 }

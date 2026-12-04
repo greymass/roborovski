@@ -1940,8 +1940,8 @@ func writeBlockChunk(w http.ResponseWriter, blockNum uint32, data []byte) error 
 func main() {
 	config.CheckVersion(Version)
 
-	cfg := &Config{}
-	if err := config.Load(cfg, os.Args[1:]); err != nil {
+	cfg, err := loadConfig(os.Args[1:])
+	if err != nil {
 		logger.Fatal("Config error: %v", err)
 	}
 
