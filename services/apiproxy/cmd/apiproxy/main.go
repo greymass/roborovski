@@ -13,6 +13,7 @@ import (
 
 	"github.com/greymass/roborovski/libraries/config"
 	"github.com/greymass/roborovski/libraries/logger"
+	"github.com/greymass/roborovski/libraries/profiler"
 	"github.com/greymass/roborovski/libraries/server"
 	"github.com/greymass/roborovski/services/apiproxy/internal/docs"
 	"github.com/greymass/roborovski/services/apiproxy/internal/middleware"
@@ -24,7 +25,7 @@ import (
 var Version = "dev"
 
 var (
-	productionCategories = []string{"startup", "http", "proxy", "circuit"}
+	productionCategories = []string{"startup", "http", "proxy", "circuit", "profiler"}
 	debugCategories      = []string{"debug", "debug-proxy", "debug-cache"}
 	allCategories        = append(append([]string{}, productionCategories...), debugCategories...)
 )
@@ -63,6 +64,15 @@ func main() {
 
 	if cfg.Workers > 0 {
 		runtime.GOMAXPROCS(cfg.Workers)
+	}
+
+	if cfg.Profile {
+		profiler.EnableBlockProfiling()
+		profiler.Start(profiler.Config{
+			ServiceName: "apiproxy",
+			Interval:    time.Duration(cfg.ProfileInterval) * time.Second,
+		})
+		defer profiler.Stop()
 	}
 
 	cfMiddleware, err := middleware.NewCloudflareMiddleware(cfg.UseCloudflareHeaders, cfg.RequireCloudflareSource)

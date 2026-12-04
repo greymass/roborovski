@@ -5,6 +5,7 @@ go 1.25.3
 require (
 	github.com/greymass/roborovski/libraries/config v0.0.0
 	github.com/greymass/roborovski/libraries/logger v0.0.0
+	github.com/greymass/roborovski/libraries/profiler v0.0.0
 	github.com/greymass/roborovski/libraries/server v0.0.0-00010101000000-000000000000
 	github.com/prometheus/client_golang v1.22.0
 	golang.org/x/sync v0.19.0
@@ -14,6 +15,7 @@ require (
 require (
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	github.com/google/pprof v0.0.0-20251213031049-b05bdaca462f // indirect
 	github.com/greymass/roborovski/libraries/encoding v0.0.0-00010101000000-000000000000 // indirect
 	github.com/greymass/roborovski/libraries/enforce v0.0.0-00010101000000-000000000000 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
