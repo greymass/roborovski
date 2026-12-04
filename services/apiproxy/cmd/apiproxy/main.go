@@ -120,12 +120,7 @@ func main() {
 		logger.Printf("startup", "Registered route: %s -> %s (cache: %s, validation: %s)", routeDesc, route.Backend, cacheStatus, validationStatus)
 	}
 
-	mux := http.NewServeMux()
-
-	mux.Handle("/health", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		fmt.Fprintf(w, "OK\n")
-	}))
+	mux := newProxyMux(proxyHandler, cfg.MaxConcurrentRequests)
 
 	mux.Handle("/openapi.json", openapiAggregator.Handler())
 	mux.Handle("/openapi.yaml", openapiAggregator.Handler())
@@ -139,14 +134,6 @@ func main() {
 	})
 	mux.Handle("/docs", docsHandler)
 	mux.Handle("/docs/", docsHandler)
-
-	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" {
-			http.Redirect(w, r, "/docs", http.StatusFound)
-			return
-		}
-		proxyHandler.ServeHTTP(w, r)
-	}))
 
 	handler := middleware.CorrelationMiddleware(
 		cfMiddleware.Middleware(
