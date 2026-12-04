@@ -221,7 +221,7 @@ func (b *BulkIndexer) ProcessRange(startBlock, endBlock uint32, exit *bool) erro
 		return nil
 	}
 
-	if b.config.Debug && b.timing != nil {
+	if b.config.Timing && b.timing != nil {
 		b.timing.StartReporter(10 * time.Second)
 		defer b.timing.Stop()
 	}
