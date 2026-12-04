@@ -20,16 +20,12 @@ func TestFilterSummary_String(t *testing.T) {
 		{
 			name: "with filters",
 			summary: FilterSummary{
-				TotalFilters:    5,
-				GlobalExact:     2,
-				GlobalContract:  1,
-				GlobalAction:    1,
-				AccountExact:    1,
-				AccountContract: 0,
-				AccountAction:   0,
-				AccountGlobal:   0,
+				TotalFilters:   4,
+				GlobalExact:    2,
+				GlobalContract: 1,
+				GlobalAction:   1,
 			},
-			contains: "5 filter(s)",
+			contains: "4 filter(s)",
 		},
 	}
 
@@ -56,9 +52,6 @@ func TestNewEmptyFilter(t *testing.T) {
 	}
 	if f.HasGlobalFilters() {
 		t.Error("NewEmptyFilter().HasGlobalFilters() = true, want false")
-	}
-	if f.HasAccountFilters() {
-		t.Error("NewEmptyFilter().HasAccountFilters() = true, want false")
 	}
 }
 
@@ -169,134 +162,19 @@ func TestNewActionFilter_DoubleWildcard(t *testing.T) {
 	}
 }
 
-func TestNewActionFilter_AccountSpecific_GlobalWildcard(t *testing.T) {
-	f := NewActionFilter([]string{"alice@*::*"})
-	if !f.HasAccountFilters() {
-		t.Error("filter should have account filters")
-	}
-	if f.HasGlobalFilters() {
-		t.Error("filter should not have global filters")
-	}
-
-	alice := chain.StringToName("alice")
-	bob := chain.StringToName("bob")
-	contract := chain.StringToName("eosio.token")
-	action := chain.StringToName("transfer")
-
-	if !f.ShouldSkipForAccount(alice, contract, action) {
-		t.Error("ShouldSkipForAccount(alice, ...) = false, want true")
-	}
-	if f.ShouldSkipForAccount(bob, contract, action) {
-		t.Error("ShouldSkipForAccount(bob, ...) = true, want false")
-	}
-}
-
-func TestNewActionFilter_AccountSpecific_ContractWildcard(t *testing.T) {
-	f := NewActionFilter([]string{"alice@eosio.token::*"})
-	if !f.HasAccountFilters() {
-		t.Error("filter should have account filters")
-	}
-
-	alice := chain.StringToName("alice")
-	bob := chain.StringToName("bob")
-	token := chain.StringToName("eosio.token")
-	eosio := chain.StringToName("eosio")
-	transfer := chain.StringToName("transfer")
-
-	if !f.ShouldSkipForAccount(alice, token, transfer) {
-		t.Error("ShouldSkipForAccount(alice, eosio.token, transfer) = false, want true")
-	}
-	if f.ShouldSkipForAccount(alice, eosio, transfer) {
-		t.Error("ShouldSkipForAccount(alice, eosio, transfer) = true, want false")
-	}
-	if f.ShouldSkipForAccount(bob, token, transfer) {
-		t.Error("ShouldSkipForAccount(bob, eosio.token, transfer) = true, want false")
-	}
-}
-
-func TestNewActionFilter_AccountSpecific_ContractNoColon(t *testing.T) {
-	f := NewActionFilter([]string{"alice@eosio.token"})
-	if !f.HasAccountFilters() {
-		t.Error("filter should have account filters")
-	}
-
-	alice := chain.StringToName("alice")
-	token := chain.StringToName("eosio.token")
-	transfer := chain.StringToName("transfer")
-
-	if !f.ShouldSkipForAccount(alice, token, transfer) {
-		t.Error("ShouldSkipForAccount(alice, eosio.token, transfer) = false, want true")
-	}
-}
-
-func TestNewActionFilter_AccountSpecific_ActionWildcard(t *testing.T) {
-	f := NewActionFilter([]string{"alice@*::transfer"})
-	if !f.HasAccountFilters() {
-		t.Error("filter should have account filters")
-	}
-
-	alice := chain.StringToName("alice")
-	bob := chain.StringToName("bob")
-	token := chain.StringToName("eosio.token")
-	transfer := chain.StringToName("transfer")
-	issue := chain.StringToName("issue")
-
-	if !f.ShouldSkipForAccount(alice, token, transfer) {
-		t.Error("ShouldSkipForAccount(alice, eosio.token, transfer) = false, want true")
-	}
-	if f.ShouldSkipForAccount(alice, token, issue) {
-		t.Error("ShouldSkipForAccount(alice, eosio.token, issue) = true, want false")
-	}
-	if f.ShouldSkipForAccount(bob, token, transfer) {
-		t.Error("ShouldSkipForAccount(bob, eosio.token, transfer) = true, want false")
-	}
-}
-
-func TestNewActionFilter_AccountSpecific_Exact(t *testing.T) {
-	f := NewActionFilter([]string{"alice@eosio.token::transfer"})
-	if !f.HasAccountFilters() {
-		t.Error("filter should have account filters")
-	}
-
-	alice := chain.StringToName("alice")
-	bob := chain.StringToName("bob")
-	token := chain.StringToName("eosio.token")
-	eosio := chain.StringToName("eosio")
-	transfer := chain.StringToName("transfer")
-	issue := chain.StringToName("issue")
-
-	if !f.ShouldSkipForAccount(alice, token, transfer) {
-		t.Error("ShouldSkipForAccount(alice, eosio.token, transfer) = false, want true")
-	}
-	if f.ShouldSkipForAccount(alice, token, issue) {
-		t.Error("ShouldSkipForAccount(alice, eosio.token, issue) = true, want false")
-	}
-	if f.ShouldSkipForAccount(alice, eosio, transfer) {
-		t.Error("ShouldSkipForAccount(alice, eosio, transfer) = true, want false")
-	}
-	if f.ShouldSkipForAccount(bob, token, transfer) {
-		t.Error("ShouldSkipForAccount(bob, eosio.token, transfer) = true, want false")
-	}
-}
-
 func TestNewActionFilter_MultiplePatterns(t *testing.T) {
 	f := NewActionFilter([]string{
 		"eosio.token::transfer",
 		"eosio::setcode",
-		"alice@*::*",
 	})
 	if !f.HasGlobalFilters() {
 		t.Error("filter should have global filters")
-	}
-	if !f.HasAccountFilters() {
-		t.Error("filter should have account filters")
 	}
 
 	token := chain.StringToName("eosio.token")
 	eosio := chain.StringToName("eosio")
 	transfer := chain.StringToName("transfer")
 	setcode := chain.StringToName("setcode")
-	alice := chain.StringToName("alice")
 
 	if !f.ShouldSkip(token, transfer) {
 		t.Error("ShouldSkip(eosio.token, transfer) = false, want true")
@@ -304,16 +182,12 @@ func TestNewActionFilter_MultiplePatterns(t *testing.T) {
 	if !f.ShouldSkip(eosio, setcode) {
 		t.Error("ShouldSkip(eosio, setcode) = false, want true")
 	}
-	if !f.ShouldSkipForAccount(alice, token, transfer) {
-		t.Error("ShouldSkipForAccount(alice, ...) = false, want true")
-	}
 }
 
 func TestNewActionFilter_WhitespaceHandling(t *testing.T) {
 	f := NewActionFilter([]string{
 		"  eosio.token::transfer  ",
 		"\teosio::setcode\t",
-		"  alice @ eosio.token :: transfer  ",
 	})
 
 	token := chain.StringToName("eosio.token")
@@ -335,28 +209,6 @@ func TestActionFilter_ShouldSkip_NoGlobalFilters(t *testing.T) {
 
 	if f.ShouldSkip(token, transfer) {
 		t.Error("ShouldSkip should return false when no global filters")
-	}
-}
-
-func TestActionFilter_ShouldSkipForAccount_NoFilters(t *testing.T) {
-	f := NewEmptyFilter()
-	alice := chain.StringToName("alice")
-	token := chain.StringToName("eosio.token")
-	transfer := chain.StringToName("transfer")
-
-	if f.ShouldSkipForAccount(alice, token, transfer) {
-		t.Error("ShouldSkipForAccount should return false when no filters")
-	}
-}
-
-func TestActionFilter_ShouldSkipForAccount_FallsBackToGlobal(t *testing.T) {
-	f := NewActionFilter([]string{"eosio.token::transfer"})
-	alice := chain.StringToName("alice")
-	token := chain.StringToName("eosio.token")
-	transfer := chain.StringToName("transfer")
-
-	if !f.ShouldSkipForAccount(alice, token, transfer) {
-		t.Error("ShouldSkipForAccount should fall back to global filter")
 	}
 }
 
@@ -395,11 +247,6 @@ func TestActionFilter_IsEmpty(t *testing.T) {
 	if f.IsEmpty() {
 		t.Error("filter with patterns should not be empty")
 	}
-
-	f = NewActionFilter([]string{"alice@eosio.token"})
-	if f.IsEmpty() {
-		t.Error("filter with account patterns should not be empty")
-	}
 }
 
 func TestActionFilter_Summary(t *testing.T) {
@@ -413,10 +260,6 @@ func TestActionFilter_Summary(t *testing.T) {
 		"eosio.token::transfer",
 		"eosio",
 		"*::setcode",
-		"alice@eosio.token::transfer",
-		"alice@eosio",
-		"alice@*::issue",
-		"bob@*::*",
 	})
 	s = f.Summary()
 
@@ -432,23 +275,8 @@ func TestActionFilter_Summary(t *testing.T) {
 	if s.GlobalFilters != 3 {
 		t.Errorf("GlobalFilters = %d, want 3", s.GlobalFilters)
 	}
-	if s.AccountExact != 1 {
-		t.Errorf("AccountExact = %d, want 1", s.AccountExact)
-	}
-	if s.AccountContract != 1 {
-		t.Errorf("AccountContract = %d, want 1", s.AccountContract)
-	}
-	if s.AccountAction != 1 {
-		t.Errorf("AccountAction = %d, want 1", s.AccountAction)
-	}
-	if s.AccountGlobal != 1 {
-		t.Errorf("AccountGlobal = %d, want 1", s.AccountGlobal)
-	}
-	if s.AccountFilters != 4 {
-		t.Errorf("AccountFilters = %d, want 4", s.AccountFilters)
-	}
-	if s.TotalFilters != 7 {
-		t.Errorf("TotalFilters = %d, want 7", s.TotalFilters)
+	if s.TotalFilters != 3 {
+		t.Errorf("TotalFilters = %d, want 3", s.TotalFilters)
 	}
 }
 
@@ -461,28 +289,6 @@ func TestActionFilter_HasGlobalFilters(t *testing.T) {
 	f = NewActionFilter([]string{"eosio.token"})
 	if !f.HasGlobalFilters() {
 		t.Error("filter with global pattern should have global filters")
-	}
-
-	f = NewActionFilter([]string{"alice@eosio.token"})
-	if f.HasGlobalFilters() {
-		t.Error("filter with only account patterns should not have global filters")
-	}
-}
-
-func TestActionFilter_HasAccountFilters(t *testing.T) {
-	f := NewEmptyFilter()
-	if f.HasAccountFilters() {
-		t.Error("empty filter should not have account filters")
-	}
-
-	f = NewActionFilter([]string{"eosio.token"})
-	if f.HasAccountFilters() {
-		t.Error("filter with only global patterns should not have account filters")
-	}
-
-	f = NewActionFilter([]string{"alice@eosio.token"})
-	if !f.HasAccountFilters() {
-		t.Error("filter with account pattern should have account filters")
 	}
 }
 
@@ -514,22 +320,5 @@ func BenchmarkActionFilter_ShouldSkip(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		f.ShouldSkip(contract, action)
-	}
-}
-
-func BenchmarkActionFilter_ShouldSkipForAccount(b *testing.B) {
-	f := NewActionFilter([]string{
-		"eosio.token::transfer",
-		"alice@eosio.token::transfer",
-		"alice@*::*",
-	})
-
-	alice := chain.StringToName("alice")
-	contract := chain.StringToName("eosio.token")
-	action := chain.StringToName("transfer")
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		f.ShouldSkipForAccount(alice, contract, action)
 	}
 }

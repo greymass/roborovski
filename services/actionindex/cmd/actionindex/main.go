@@ -40,8 +40,8 @@ var acceptHTTP atomic.Bool
 func main() {
 	config.CheckVersion(Version)
 
-	cfg := &internal.Config{}
-	if err := config.Load(cfg, os.Args[1:]); err != nil {
+	cfg, err := loadConfig(os.Args[1:])
+	if err != nil {
 		logger.Fatal("Config error: %v", err)
 	}
 
