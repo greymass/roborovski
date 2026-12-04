@@ -271,8 +271,8 @@ func (r *syncReader) FindFirstAvailableBlock(afterBlock uint32) (uint32, bool) {
 	return r.reader.FindFirstAvailableBlock(afterBlock)
 }
 
-func (r *syncReader) GetTransactionIDsOnly(blockNum uint32, skipOnblock bool) ([]string, string, string, error) {
-	return r.reader.GetTransactionIDsOnly(blockNum, skipOnblock)
+func (r *syncReader) GetTransactionIDsOnly(blockNum uint32) ([]string, string, string, error) {
+	return r.reader.GetTransactionIDsOnly(blockNum)
 }
 
 func (r *syncReader) GetTransactionIDsRaw(blockNum uint32) ([][32]byte, error) {
@@ -406,8 +406,8 @@ func (r *streamSyncReader) FindFirstAvailableBlock(afterBlock uint32) (uint32, b
 	return r.stream.FindFirstAvailableBlock(afterBlock)
 }
 
-func (r *streamSyncReader) GetTransactionIDsOnly(blockNum uint32, skipOnblock bool) ([]string, string, string, error) {
-	return r.stream.GetTransactionIDsOnly(blockNum, skipOnblock)
+func (r *streamSyncReader) GetTransactionIDsOnly(blockNum uint32) ([]string, string, string, error) {
+	return r.stream.GetTransactionIDsOnly(blockNum)
 }
 
 func (r *streamSyncReader) GetTransactionIDsRaw(blockNum uint32) ([][32]byte, error) {

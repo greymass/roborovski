@@ -47,7 +47,7 @@ type Reader interface {
 
 	GetBlockCacheStats() (hits, misses uint64, sizeBytes int64, numBlocks int)
 
-	GetTransactionIDsOnly(blockNum uint32, skipOnblock bool) ([]string, string, string, error)
+	GetTransactionIDsOnly(blockNum uint32) ([]string, string, string, error)
 	GetTransactionIDsRaw(blockNum uint32) ([][32]byte, error)
 	GetTransactionData(blockNum uint32, trxID string) (*TransactionData, error)
 
@@ -65,7 +65,7 @@ type BaseReader interface {
 	GetStateProps(bypassCache bool) (head uint32, lib uint32, err error)
 	FindFirstAvailableBlock(afterBlock uint32) (uint32, bool)
 	GetBlockCacheStats() (hits, misses uint64, sizeBytes int64, numBlocks int)
-	GetTransactionIDsOnly(blockNum uint32, skipOnblock bool) ([]string, string, string, error)
+	GetTransactionIDsOnly(blockNum uint32) ([]string, string, string, error)
 	GetTransactionIDsRaw(blockNum uint32) ([][32]byte, error)
 	GetTransactionData(blockNum uint32, trxID string) (*TransactionData, error)
 	Close() error

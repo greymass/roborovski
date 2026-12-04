@@ -77,7 +77,6 @@ func main() {
 	logger.Printf("startup", "  workers: %d", cfg.Workers)
 	logger.Printf("startup", "  block-cache-mb: %d", cfg.BlockCacheMB)
 	logger.Printf("startup", "  lru-cache-slices: %d", cfg.LRUCacheSlices)
-	logger.Printf("startup", "  skip-onblock: %v", cfg.SkipOnblock)
 
 	logger.Printf("startup", "API:")
 	if cfg.HTTPListen != "none" {
@@ -212,7 +211,7 @@ func main() {
 
 	reader.SetCurrentBlock(startBlock)
 
-	blockSource := internal.NewPollingBlockSource(reader, startBlock, cfg.SkipOnblock)
+	blockSource := internal.NewPollingBlockSource(reader, startBlock)
 	logger.Printf("startup", "Using polling sync (100ms interval)")
 
 	liveSyncer := internal.NewLiveSyncer(idx, blockSource, cfg)

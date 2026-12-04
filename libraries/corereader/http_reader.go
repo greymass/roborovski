@@ -494,7 +494,7 @@ func (hr *HTTPReader) FindFirstAvailableBlock(afterBlock uint32) (uint32, bool) 
 	return afterBlock, true
 }
 
-func (hr *HTTPReader) GetTransactionIDsOnly(blockNum uint32, skipOnblock bool) ([]string, string, string, error) {
+func (hr *HTTPReader) GetTransactionIDsOnly(blockNum uint32) ([]string, string, string, error) {
 	blockResp, err := hr.getBlock(blockNum)
 	if err != nil {
 		return nil, "", "", err

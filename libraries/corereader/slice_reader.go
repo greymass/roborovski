@@ -3117,7 +3117,7 @@ func (sr *SliceReader) GetNotificationsOnly(blockNum uint32) (map[uint64][]uint6
 	return notifs, blockID, previous, nil
 }
 
-func (sr *SliceReader) GetTransactionIDsOnly(blockNum uint32, skipOnblock bool) ([]string, string, string, error) {
+func (sr *SliceReader) GetTransactionIDsOnly(blockNum uint32) ([]string, string, string, error) {
 	sliceInfo, err := sr.findSliceForBlock(blockNum)
 	if err != nil {
 		return nil, "", "", err

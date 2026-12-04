@@ -476,7 +476,7 @@ func (b *BulkIndexer) processSliceSlow(startBlock, endBlock uint32) ([]WALEntry,
 	var entries []WALEntry
 
 	for blockNum := startBlock; blockNum <= endBlock; blockNum++ {
-		trxIDs, _, _, err := b.reader.GetTransactionIDsOnly(blockNum, false)
+		trxIDs, _, _, err := b.reader.GetTransactionIDsOnly(blockNum)
 		if err != nil {
 			continue
 		}

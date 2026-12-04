@@ -79,7 +79,7 @@ func TestSliceReaderWithRealData(t *testing.T) {
 	})
 
 	t.Run("GetTransactionIDsOnly", func(t *testing.T) {
-		trxIDs, blockID, previous, err := reader.GetTransactionIDsOnly(testBlock, false)
+		trxIDs, blockID, previous, err := reader.GetTransactionIDsOnly(testBlock)
 		if err != nil {
 			t.Fatalf("GetTransactionIDsOnly failed: %v", err)
 		}
@@ -308,7 +308,7 @@ func BenchmarkSliceReaderMethods(b *testing.B) {
 	b.Run("GetTransactionIDsOnly", func(b *testing.B) {
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			_, _, _, err := reader.GetTransactionIDsOnly(testBlock, false)
+			_, _, _, err := reader.GetTransactionIDsOnly(testBlock)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -616,45 +616,18 @@ func TestGetTransactionIDsOnly_EdgeCases(t *testing.T) {
 	}
 	defer reader.Close()
 
-	t.Run("WithInferredTrx_True", func(t *testing.T) {
-		trxIDs, blockID, previous, err := reader.GetTransactionIDsOnly(500, true)
-		if err != nil {
-			t.Fatalf("GetTransactionIDsOnly(includeInferred=true) failed: %v", err)
-		}
+	trxIDs, _, _, err := reader.GetTransactionIDsOnly(500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawIDs, err := reader.GetTransactionIDsRaw(500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(trxIDs) != len(rawIDs) {
+		t.Fatalf("got %d transaction IDs, want %d", len(trxIDs), len(rawIDs))
+	}
 
-		t.Logf("Block 500 (with inferred): blockID=%s..., previous=%s, trxs=%d",
-			blockID[:16], previous, len(trxIDs))
-	})
-
-	t.Run("WithInferredTrx_False", func(t *testing.T) {
-		trxIDs, blockID, previous, err := reader.GetTransactionIDsOnly(500, false)
-		if err != nil {
-			t.Fatalf("GetTransactionIDsOnly(includeInferred=false) failed: %v", err)
-		}
-
-		t.Logf("Block 500 (without inferred): blockID=%s..., previous=%s, trxs=%d",
-			blockID[:16], previous, len(trxIDs))
-	})
-
-	t.Run("CompareInferredVsNot", func(t *testing.T) {
-		withInferred, _, _, err := reader.GetTransactionIDsOnly(500, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		withoutInferred, _, _, err := reader.GetTransactionIDsOnly(500, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		if len(withInferred) < len(withoutInferred) {
-			t.Errorf("Expected more trxs with inferred, got %d vs %d",
-				len(withInferred), len(withoutInferred))
-		}
-
-		t.Logf("Transaction count: with_inferred=%d, without_inferred=%d",
-			len(withInferred), len(withoutInferred))
-	})
 }
 
 func TestGetRawBlockBatch_EdgeCases(t *testing.T) {

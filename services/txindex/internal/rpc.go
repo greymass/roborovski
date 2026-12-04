@@ -349,7 +349,7 @@ func (s *RPCServer) handleGetTransactionStatus(w http.ResponseWriter, r *http.Re
 		blockIDStart = time.Now()
 	}
 
-	_, blockID, _, err := s.reader.GetTransactionIDsOnly(blockNum, false)
+	_, blockID, _, err := s.reader.GetTransactionIDsOnly(blockNum)
 	if err != nil {
 		logger.Printf("http", "GetTransactionIDsOnly error: %v", err)
 		s.writeError(w, http.StatusInternalServerError, "internal error")
@@ -808,7 +808,7 @@ func (s *RPCServer) handleTransactionStatus(w http.ResponseWriter, r *http.Reque
 		blockIDStart = time.Now()
 	}
 
-	_, blockID, _, err := s.reader.GetTransactionIDsOnly(blockNum, false)
+	_, blockID, _, err := s.reader.GetTransactionIDsOnly(blockNum)
 	if err != nil {
 		logger.Printf("http", "GetTransactionIDsOnly error: %v", err)
 		s.writeTransactionError(w, "internal_error", "internal error", http.StatusInternalServerError)

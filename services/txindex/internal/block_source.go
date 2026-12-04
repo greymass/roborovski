@@ -21,14 +21,12 @@ type BlockSource interface {
 type PollingBlockSource struct {
 	reader       corereader.Reader
 	currentBlock uint32
-	skipOnblock  bool
 }
 
-func NewPollingBlockSource(reader corereader.Reader, startBlock uint32, skipOnblock bool) *PollingBlockSource {
+func NewPollingBlockSource(reader corereader.Reader, startBlock uint32) *PollingBlockSource {
 	return &PollingBlockSource{
 		reader:       reader,
 		currentBlock: startBlock,
-		skipOnblock:  skipOnblock,
 	}
 }
 
@@ -42,7 +40,7 @@ func (p *PollingBlockSource) GetNextBlock() (*BlockData, error) {
 		return nil, nil
 	}
 
-	trxIDs, _, _, err := p.reader.GetTransactionIDsOnly(p.currentBlock, p.skipOnblock)
+	trxIDs, _, _, err := p.reader.GetTransactionIDsOnly(p.currentBlock)
 	if err != nil {
 		return nil, err
 	}

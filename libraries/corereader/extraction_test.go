@@ -247,7 +247,7 @@ func BenchmarkExtractionMethodsDetailed(b *testing.B) {
 	b.Run("GetTransactionIDsOnly", func(b *testing.B) {
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			_, _, _, err := reader.GetTransactionIDsOnly(testBlock, false)
+			_, _, _, err := reader.GetTransactionIDsOnly(testBlock)
 			if err != nil {
 				b.Fatal(err)
 			}

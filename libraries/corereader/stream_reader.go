@@ -399,9 +399,9 @@ func (sr *StreamReader) FindFirstAvailableBlock(afterBlock uint32) (uint32, bool
 	return afterBlock, true
 }
 
-func (sr *StreamReader) GetTransactionIDsOnly(blockNum uint32, skipOnblock bool) ([]string, string, string, error) {
+func (sr *StreamReader) GetTransactionIDsOnly(blockNum uint32) ([]string, string, string, error) {
 	if sr.queryReader != nil {
-		return sr.queryReader.GetTransactionIDsOnly(blockNum, skipOnblock)
+		return sr.queryReader.GetTransactionIDsOnly(blockNum)
 	}
 
 	if !sr.client.IsConnected() {
