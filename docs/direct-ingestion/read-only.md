@@ -18,7 +18,7 @@ metrics-listen = 127.0.0.1:9402
 
 `index-storage` is the plugin's `roborovski-writer-dir` and `abi-source` is its `roborovski-writer-abi-dir`. The full file is [`examples/coreindex-read-only.conf`](examples/coreindex-read-only.conf).
 
-With `--read-only`, coreindex refuses to start with any flag that writes or rebuilds storage: `--replay`, `--verify`, `--verify-only`, `--repair`, `--repair-slice`, `--repair-all`, `--rebuild-abis`, `--slice-download-url`, `--trace-cleanup-mode` and `--start-block`. It exits with one line naming each one it found:
+With `--read-only`, coreindex refuses to start with any flag that writes or rebuilds storage: `--replay`, `--verify`, `--verify-only`, `--repair-slice`, `--repair-all`, `--rebuild-abis`, `--slice-download-url`, `--trace-cleanup-mode` and `--start-block`. It exits with one line naming each one it found:
 
 ```
 --read-only serves storage another process writes; it refuses --replay, --trace-cleanup-mode

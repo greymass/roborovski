@@ -27,7 +27,6 @@ type Config struct {
 	Profile          bool   `help:"Enable periodic CPU profiling"`
 	ProfileInterval  int    `name:"profile-interval" default:"60" help:"Profile logging interval in seconds"`
 	Prefetchers      int    `default:"4" help:"Parallel prefetch goroutines for reading trace files"`
-	QueryTrace       bool   `name:"query-trace" help:"Enable query tracing to log API performance per request"`
 	ReadOnly         bool   `name:"read-only" help:"Serve core storage and the ABI cache that another process writes, and write nothing"`
 
 	HTTPListen    string `name:"http-listen" default:":9400" help:"HTTP API TCP address (use 'none' to disable)"`
@@ -54,7 +53,6 @@ type Config struct {
 
 	Replay      bool `help:"DESTRUCTIVE: Erase all data and restart sync from block 2"`
 	VerifyOnly  bool `name:"verify-only" help:"Deep validate all slices with CRC checks, then exit"`
-	Repair      bool `help:"Ignored: --verify-only reports invalid slices and never removes published history"`
 	RepairSlice int  `name:"repair-slice" default:"-1" help:"Repair specific slice by rebuilding indexes from data.log"`
 	RepairAll   bool `name:"repair-all" help:"Scan all slices and repair any with invalid indexes"`
 
