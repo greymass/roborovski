@@ -37,10 +37,15 @@ func main() {
 	if cfg.Debug {
 		logger.SetCategoryFilter(nil)
 		logger.SetMinLevel(logger.LevelDebug)
-	} else if cfg.QueryTrace {
+	} else if cfg.Timing || cfg.QueryTrace {
 		logger.SetMinLevel(logger.LevelDebug)
 		filter := append([]string{}, cfg.LogFilter...)
-		filter = append(filter, "debug-query")
+		if cfg.Timing {
+			filter = append(filter, "debug-timing")
+		}
+		if cfg.QueryTrace {
+			filter = append(filter, "debug-query")
+		}
 		logger.SetCategoryFilter(filter)
 	} else {
 		logger.SetCategoryFilter(cfg.LogFilter)
