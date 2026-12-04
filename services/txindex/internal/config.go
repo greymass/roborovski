@@ -7,7 +7,7 @@ type Config struct {
 	BlockCacheMB     int      `name:"block-cache-size-mb" alias:"block-cache-mb" default:"2048" help:"Block cache size in MB"`
 	BulkBufferMB     int      `name:"bulk-buffer-mb" default:"1024" help:"Bulk buffer size in MB"`
 	Debug            bool     `help:"Enable debug logging (all categories)"`
-	GOGC             int      `name:"gogc" default:"20" help:"Go GC target percentage"`
+	GOGC             int      `name:"gogc" default:"100" help:"Go GC target percentage"`
 	HistorySource    string   `name:"history-source" required:"true" help:"History source (local path, http://, http+unix://, or stream://)"`
 	IndexPath        string   `name:"index-storage" alias:"index-path,path" default:"./txindex" help:"Path to transaction index directory"`
 	HTTPListen       string   `name:"http-listen" default:":9430" help:"HTTP API TCP address ('none' to disable)"`

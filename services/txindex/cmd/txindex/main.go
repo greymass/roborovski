@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -53,7 +54,7 @@ func main() {
 		logger.Printf("startup", "Logging to file: %s", cfg.LogFile)
 	}
 
-	runtime.GOMAXPROCS(cfg.Workers)
+	configureRuntime(cfg)
 
 	logger.Printf("startup", "txindex %s starting...", Version)
 
@@ -298,4 +299,11 @@ func logABIState(path string) func(abicache.VerifiedState, string) {
 			logger.Printf("warning", "ABI cache %s not served, actions are returned undecoded: %s", path, detail)
 		}
 	}
+}
+
+func configureRuntime(cfg *internal.Config) {
+	if cfg.GOGC > 0 {
+		debug.SetGCPercent(cfg.GOGC)
+	}
+	runtime.GOMAXPROCS(cfg.Workers)
 }

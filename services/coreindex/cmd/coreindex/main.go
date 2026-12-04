@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -1944,6 +1945,8 @@ func main() {
 		logger.Fatal("Config error: %v", err)
 	}
 
+	configureRuntime(cfg)
+
 	// Register all log categories for column alignment
 	logger.RegisterCategories(logCategories...)
 
@@ -2731,4 +2734,10 @@ func main() {
 	}
 
 	logger.Println("shutdown", "Clean shutdown complete")
+}
+
+func configureRuntime(cfg *Config) {
+	if cfg.GOGC > 0 {
+		debug.SetGCPercent(cfg.GOGC)
+	}
 }
