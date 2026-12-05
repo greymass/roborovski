@@ -15,7 +15,7 @@ type Config struct {
 	TracePath        string `name:"trace-dir" default:"./data" help:"Path to nodeos trace directory"`
 	Stride           int    `default:"500" help:"Trace file stride (blocks per trace file)"`
 	GOGC             int    `name:"gogc" default:"100" help:"Go GC target percentage"`
-	Path             string `name:"index-storage" alias:"index-path,path" default:"./coreindex.db" help:"Path to coreindex storage directory"`
+	Path             string `name:"index-storage" default:"./coreindex.db" help:"Path to coreindex storage directory"`
 	Workers          int    `default:"16" help:"Worker threads for sync"`
 	FlushInterval    int    `name:"flush-interval" default:"500" help:"Flush state every N blocks"`
 	SliceSize        int    `name:"slice-size" default:"10000" help:"Blocks per slice"`
@@ -65,7 +65,7 @@ type Config struct {
 	ResetAfterBlock int    `name:"reset-after-block" default:"-1" help:"Remove every slice above block N, the last block of a slice, under a new manifest epoch, then exit"`
 
 	ChainID     string `name:"chain-id" help:"Chain ID (64 hex characters) recorded in the store binding and checked on every start"`
-	ABIPath     string `name:"abi-source" alias:"abi-path" help:"Path to ABI cache (default: {index-storage}/abis/)"`
+	ABIPath     string `name:"abi-source" help:"Path to ABI cache (default: {index-storage}/abis/)"`
 	RebuildABIs bool   `name:"rebuild-abis" help:"Refused: repair the ABI cache with --reset-after-block and a replay from a snapshot"`
 }
 

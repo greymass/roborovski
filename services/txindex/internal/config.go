@@ -3,13 +3,13 @@ package internal
 import "time"
 
 type Config struct {
-	ABIPath          string   `name:"abi-source" alias:"abi-path" help:"Path to ABI data directory (for action decoding)"`
-	BlockCacheMB     int      `name:"block-cache-size-mb" alias:"block-cache-mb" default:"2048" help:"Block cache size in MB"`
+	ABIPath          string   `name:"abi-source" help:"Path to ABI data directory (for action decoding)"`
+	BlockCacheMB     int      `name:"block-cache-size-mb" default:"2048" help:"Block cache size in MB"`
 	BulkBufferMB     int      `name:"bulk-buffer-mb" default:"1024" help:"Bulk buffer size in MB"`
 	Debug            bool     `help:"Enable debug logging (all categories)"`
 	GOGC             int      `name:"gogc" default:"100" help:"Go GC target percentage"`
 	HistorySource    string   `name:"history-source" required:"true" help:"History source (local path, http://, http+unix://, or stream://)"`
-	IndexPath        string   `name:"index-storage" alias:"index-path,path" default:"./txindex" help:"Path to transaction index directory"`
+	IndexPath        string   `name:"index-storage" default:"./txindex" help:"Path to transaction index directory"`
 	HTTPListen       string   `name:"http-listen" default:":9430" help:"HTTP API TCP address ('none' to disable)"`
 	HTTPSocket       string   `name:"http-socket" default:"./txindex.sock" help:"HTTP API Unix socket ('none' to disable)"`
 	MetricsListen    string   `name:"metrics-listen" default:"none" help:"Metrics endpoint address (e.g., 'localhost:9090' or '/path/to/metrics.sock')"`

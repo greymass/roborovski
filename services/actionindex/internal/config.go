@@ -2,9 +2,9 @@ package internal
 
 type Config struct {
 	// Storage paths
-	ABISource     string `name:"abi-source" alias:"abi-path" help:"Path to ABI data directory"`
+	ABISource     string `name:"abi-source" help:"Path to ABI data directory"`
 	HistorySource string `name:"history-source" required:"true" help:"Path to sliced history data (queries always read from here)"`
-	IndexStorage  string `name:"index-storage" alias:"index-path,path" default:"./actionindex.db" help:"Path to Pebble index database"`
+	IndexStorage  string `name:"index-storage" default:"./actionindex.db" help:"Path to Pebble index database"`
 	SyncSource    string `name:"sync-source" help:"Optional sync source (stream:// or http://). If set, uses this for syncing while history-source is used for queries."`
 
 	// Database maintenance
@@ -26,7 +26,7 @@ type Config struct {
 	StreamMaxCatchups       int `name:"stream-max-catchups" default:"4" help:"Maximum concurrent catch-up phases (0 = unlimited)"`
 
 	// Performance tuning
-	BlockCacheSizeMB      int64 `name:"block-cache-size-mb" alias:"block-cache-size" default:"2048" help:"Cache size in MB for parsed block data. 0 to disable."`
+	BlockCacheSizeMB      int64 `name:"block-cache-size-mb" default:"2048" help:"Cache size in MB for parsed block data. 0 to disable."`
 	BlockIndexCache       bool  `name:"blockindex-cache" default:"true" help:"Cache block index in memory for faster lookups. false to disable."`
 	LRUCacheSlices        int   `name:"lru-cache-slices" default:"20" help:"Number of slice mmap handles to keep open"`
 	Compactors            int   `default:"4" help:"Number of concurrent Pebble compaction threads"`
