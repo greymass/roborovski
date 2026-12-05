@@ -131,15 +131,22 @@ func (p *Proxy) AddBackend(path, suffix, backend string, timeout int, cacheDurat
 	return nil
 }
 
-func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	var backend *Backend
+func RouteKey(path, suffix string) string {
+	if suffix == "" {
+		return path
+	}
+	return path + "*" + suffix
+}
+
+func (p *Proxy) match(requestPath string) *route {
+	var best *route
 	bestScore := 0
 	for i := range p.routes {
 		rt := &p.routes[i]
-		if !matchPath(r.URL.Path, rt.Path) {
+		if !matchPath(requestPath, rt.Path) {
 			continue
 		}
-		if rt.Suffix != "" && !strings.HasSuffix(r.URL.Path, rt.Suffix) {
+		if rt.Suffix != "" && !strings.HasSuffix(requestPath, rt.Suffix) {
 			continue
 		}
 		score := len(rt.Path)
@@ -147,15 +154,28 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			score += len(rt.Suffix) + 1000
 		}
 		if score > bestScore {
-			backend = rt.Backend
+			best = rt
 			bestScore = score
 		}
 	}
+	return best
+}
 
-	if backend == nil {
+func (p *Proxy) Route(requestPath string) (string, bool) {
+	rt := p.match(requestPath)
+	if rt == nil {
+		return "", false
+	}
+	return RouteKey(rt.Path, rt.Suffix), true
+}
+
+func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	rt := p.match(r.URL.Path)
+	if rt == nil {
 		http.Error(w, "Not Found", http.StatusNotFound)
 		return
 	}
+	backend := rt.Backend
 
 	var body []byte
 	var err error

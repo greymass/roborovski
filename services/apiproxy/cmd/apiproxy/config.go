@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/greymass/roborovski/libraries/config"
+	"github.com/greymass/roborovski/services/apiproxy/internal/middleware"
 )
 
 type RouteConfig struct {
@@ -29,10 +30,11 @@ type Config struct {
 	PprofPort       string   `name:"pprof-port" help:"Port for pprof debugging endpoint"`
 	Workers         int      `name:"workers" default:"16" help:"Number of worker threads"`
 
-	UseCloudflareHeaders    bool `name:"use-cloudflare-headers" help:"Use Cloudflare headers for client IP"`
-	RequireCloudflareSource bool `name:"require-cloudflare-source" help:"Require requests from Cloudflare IPs"`
+	TrustedProxies      []string `name:"trusted-proxies" help:"Addresses or CIDRs of proxies whose client IP header is trusted ('cloudflare' adds Cloudflare's ranges)"`
+	ClientIPHeader      string   `name:"client-ip-header" default:"X-Forwarded-For" help:"Header a trusted proxy puts the client IP in"`
+	RequireTrustedProxy bool     `name:"require-trusted-proxy" help:"Answer 403 to TCP peers outside trusted-proxies"`
 
-	GlobalRateLimit       int `name:"global-rate-limit" default:"1000" help:"Global rate limit"`
+	GlobalRateLimit       int `name:"global-rate-limit" default:"1000" help:"Requests per second one client may make across all routes (burst is twice this)"`
 	GlobalCacheDuration   int `name:"global-cache-duration" default:"1" help:"Global cache duration in seconds"`
 	GlobalTimeout         int `name:"global-timeout" default:"30" help:"Global timeout in seconds"`
 	MaxConcurrentRequests int `name:"max-concurrent-requests" default:"10000" help:"Max concurrent requests"`
@@ -60,9 +62,6 @@ func loadConfig(configPath string) (*Config, error) {
 	for i := range cfg.Routes {
 		if cfg.Routes[i].Timeout == 0 {
 			cfg.Routes[i].Timeout = cfg.GlobalTimeout
-		}
-		if cfg.Routes[i].RateLimit == 0 {
-			cfg.Routes[i].RateLimit = cfg.GlobalRateLimit
 		}
 		if cfg.Routes[i].CacheDuration == 0 {
 			cfg.Routes[i].CacheDuration = cfg.GlobalCacheDuration
@@ -95,9 +94,17 @@ func (c *Config) Validate() error {
 		if route.Timeout <= 0 {
 			return fmt.Errorf("route %d: timeout must be > 0", i+1)
 		}
-		if route.RateLimit <= 0 {
-			return fmt.Errorf("route %d: rate-limit must be > 0", i+1)
+		if route.RateLimit < 0 {
+			return fmt.Errorf("route %d: rate-limit must be >= 0", i+1)
 		}
+	}
+
+	trusted, err := middleware.ParseTrustedProxies(c.TrustedProxies)
+	if err != nil {
+		return err
+	}
+	if c.RequireTrustedProxy && len(trusted) == 0 {
+		return fmt.Errorf("require-trusted-proxy needs at least one trusted-proxies entry")
 	}
 
 	if c.GlobalRateLimit <= 0 {

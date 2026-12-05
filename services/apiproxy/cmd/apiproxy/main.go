@@ -75,14 +75,17 @@ func main() {
 		defer profiler.Stop()
 	}
 
-	cfMiddleware, err := middleware.NewCloudflareMiddleware(cfg.UseCloudflareHeaders, cfg.RequireCloudflareSource)
+	clientIP, err := middleware.NewClientIP(middleware.ClientIPConfig{
+		TrustedProxies:     cfg.TrustedProxies,
+		Header:             cfg.ClientIPHeader,
+		RequireTrustedPeer: cfg.RequireTrustedProxy,
+	})
 	if err != nil {
-		logger.Fatal("Failed to initialize Cloudflare middleware: %v", err)
+		logger.Fatal("Failed to configure client IP: %v", err)
 	}
 
-	rateLimiter := middleware.NewRateLimiter(cfg.GlobalRateLimit, cfg.GlobalRateLimit*2)
-
 	proxyHandler := proxy.NewProxy(cfg.GlobalCacheDuration > 0)
+	rateLimiter := newRateLimiter(cfg, proxyHandler)
 
 	openapiAggregator := openapi.NewAggregator(
 		"Roborovski API",
@@ -136,7 +139,7 @@ func main() {
 	mux.Handle("/docs/", docsHandler)
 
 	handler := middleware.CorrelationMiddleware(
-		cfMiddleware.Middleware(
+		clientIP.Middleware(
 			middleware.LoggingMiddleware(
 				rateLimiter.Middleware(mux),
 			),

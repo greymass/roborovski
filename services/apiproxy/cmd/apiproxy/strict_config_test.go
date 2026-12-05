@@ -8,7 +8,7 @@ import (
 )
 
 func TestConfigRejectsUnknownINI(t *testing.T) {
-	for _, key := range []string{"query-trace", "misspelled-option"} {
+	for _, key := range []string{"query-trace", "use-cloudflare-headers", "require-cloudflare-source", "misspelled-option"} {
 		t.Run(key, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.ini")
 			if err := os.WriteFile(path, []byte(""+key+"=true\n"), 0600); err != nil {

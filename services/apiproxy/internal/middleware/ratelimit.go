@@ -1,60 +1,111 @@
 package middleware
 
 import (
+	"math"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
+	"github.com/greymass/roborovski/libraries/server"
 	"golang.org/x/time/rate"
 )
 
+const bucketIdleTTL = 10 * time.Minute
+
+type bucket struct {
+	limiter  *rate.Limiter
+	lastSeen time.Time
+}
+
+type Buckets struct {
+	limit     rate.Limit
+	burst     int
+	mu        sync.Mutex
+	buckets   map[string]*bucket
+	lastSweep time.Time
+}
+
+func NewBuckets(perSecond int) *Buckets {
+	return &Buckets{
+		limit:   rate.Limit(perSecond),
+		burst:   perSecond * 2,
+		buckets: make(map[string]*bucket),
+	}
+}
+
+func (b *Buckets) reserve(client string, now time.Time) (*rate.Reservation, time.Duration) {
+	b.mu.Lock()
+	if now.Sub(b.lastSweep) >= bucketIdleTTL {
+		for key, bk := range b.buckets {
+			if now.Sub(bk.lastSeen) >= bucketIdleTTL {
+				delete(b.buckets, key)
+			}
+		}
+		b.lastSweep = now
+	}
+	bk, ok := b.buckets[client]
+	if !ok {
+		bk = &bucket{limiter: rate.NewLimiter(b.limit, b.burst)}
+		b.buckets[client] = bk
+	}
+	bk.lastSeen = now
+	b.mu.Unlock()
+
+	res := bk.limiter.ReserveN(now, 1)
+	if delay := res.DelayFrom(now); delay > 0 {
+		res.CancelAt(now)
+		return nil, delay
+	}
+	return res, 0
+}
+
+func (b *Buckets) size() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.buckets)
+}
+
+type RouteBuckets func(r *http.Request) *Buckets
+
 type RateLimiter struct {
-	limiters map[string]*rate.Limiter
-	mu       sync.RWMutex
-	rps      int
-	burst    int
+	global *Buckets
+	route  RouteBuckets
+	now    func() time.Time
 }
 
-func NewRateLimiter(rps, burst int) *RateLimiter {
-	return &RateLimiter{
-		limiters: make(map[string]*rate.Limiter),
-		rps:      rps,
-		burst:    burst,
-	}
+func NewRateLimiter(global *Buckets, route RouteBuckets) *RateLimiter {
+	return &RateLimiter{global: global, route: route, now: time.Now}
 }
 
-func (rl *RateLimiter) getLimiter(ip string) *rate.Limiter {
-	rl.mu.RLock()
-	limiter, exists := rl.limiters[ip]
-	rl.mu.RUnlock()
-
-	if !exists {
-		limiter = rate.NewLimiter(rate.Limit(rl.rps), rl.burst)
-		rl.mu.Lock()
-		rl.limiters[ip] = limiter
-		rl.mu.Unlock()
-
-		go func() {
-			time.Sleep(10 * time.Minute)
-			rl.mu.Lock()
-			delete(rl.limiters, ip)
-			rl.mu.Unlock()
-		}()
+func (rl *RateLimiter) allow(r *http.Request) (bool, time.Duration) {
+	client := ClientBucket(r)
+	now := rl.now()
+	var routeRes *rate.Reservation
+	if rl.route != nil {
+		if buckets := rl.route(r); buckets != nil {
+			var wait time.Duration
+			if routeRes, wait = buckets.reserve(client, now); routeRes == nil {
+				return false, wait
+			}
+		}
 	}
-
-	return limiter
+	if _, wait := rl.global.reserve(client, now); wait > 0 {
+		if routeRes != nil {
+			routeRes.CancelAt(now)
+		}
+		return false, wait
+	}
+	return true, 0
 }
 
 func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := GetRealIP(r)
-		limiter := rl.getLimiter(ip)
-
-		if !limiter.Allow() {
-			http.Error(w, "Rate limit exceeded", http.StatusTooManyRequests)
+		if ok, wait := rl.allow(r); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
+			server.WriteError(w, http.StatusTooManyRequests, "rate limit exceeded")
 			return
 		}
-
 		next.ServeHTTP(w, r)
 	})
 }
