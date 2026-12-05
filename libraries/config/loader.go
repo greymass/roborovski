@@ -65,15 +65,7 @@ func LoadWithOptions(cfg interface{}, args []string, opts *LoadOptions) error {
 		return fmt.Errorf("failed to apply defaults: %w", err)
 	}
 
-	fs := flag.NewFlagSet("config", flag.ContinueOnError)
-
-	var configPath string
-	fs.StringVar(&configPath, opts.ConfigFlag, "", "Path to config file")
-
-	flagValues := make(map[string]interface{})
-	for _, f := range fields {
-		registerFlag(fs, f, flagValues)
-	}
+	fs, flagValues, configPathPtr := newFlagSet(fields, opts.ConfigFlag)
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -82,6 +74,7 @@ func LoadWithOptions(cfg interface{}, args []string, opts *LoadOptions) error {
 		return err
 	}
 
+	configPath := *configPathPtr
 	if !opts.SkipAutoConfig {
 		if configPath == "" {
 			if _, err := os.Stat(opts.DefaultConfig); err == nil {
@@ -150,37 +143,44 @@ func parseStructTags(v reflect.Value, t reflect.Type) []fieldInfo {
 	return fields
 }
 
+func newFlagSet(fields []fieldInfo, configFlag string) (*flag.FlagSet, map[string]interface{}, *string) {
+	fs := flag.NewFlagSet("config", flag.ContinueOnError)
+	configPath := new(string)
+	fs.StringVar(configPath, configFlag, "", "Path to config file")
+	values := make(map[string]interface{})
+	for _, f := range fields {
+		registerFlag(fs, f, values)
+	}
+	return fs, values, configPath
+}
+
 func registerFlag(fs *flag.FlagSet, f fieldInfo, values map[string]interface{}) {
 	switch f.fieldType.Kind() {
 	case reflect.String:
 		ptr := new(string)
-		fs.StringVar(ptr, f.name, "", f.help)
+		fs.StringVar(ptr, f.name, f.field.String(), f.help)
 		values[f.name] = ptr
 	case reflect.Int:
 		ptr := new(int)
-		fs.IntVar(ptr, f.name, 0, f.help)
+		fs.IntVar(ptr, f.name, int(f.field.Int()), f.help)
 		values[f.name] = ptr
 	case reflect.Int64:
 		if f.fieldType == reflect.TypeOf(time.Duration(0)) {
 			ptr := new(time.Duration)
-			fs.DurationVar(ptr, f.name, 0, f.help)
+			fs.DurationVar(ptr, f.name, time.Duration(f.field.Int()), f.help)
 			values[f.name] = ptr
 		} else {
 			ptr := new(int64)
-			fs.Int64Var(ptr, f.name, 0, f.help)
+			fs.Int64Var(ptr, f.name, f.field.Int(), f.help)
 			values[f.name] = ptr
 		}
-	case reflect.Uint:
+	case reflect.Uint, reflect.Uint32:
 		ptr := new(uint)
-		fs.UintVar(ptr, f.name, 0, f.help)
-		values[f.name] = ptr
-	case reflect.Uint32:
-		ptr := new(uint)
-		fs.UintVar(ptr, f.name, 0, f.help)
+		fs.UintVar(ptr, f.name, uint(f.field.Uint()), f.help)
 		values[f.name] = ptr
 	case reflect.Bool:
 		ptr := new(bool)
-		fs.BoolVar(ptr, f.name, false, f.help)
+		fs.BoolVar(ptr, f.name, f.field.Bool(), f.help)
 		values[f.name] = ptr
 	case reflect.Slice:
 		if f.fieldType.Elem().Kind() == reflect.String {
@@ -189,7 +189,7 @@ func registerFlag(fs *flag.FlagSet, f fieldInfo, values map[string]interface{}) 
 			if !strings.Contains(strings.ToLower(help), "comma") {
 				help += " (comma-separated)"
 			}
-			fs.StringVar(ptr, f.name, "", help)
+			fs.StringVar(ptr, f.name, strings.Join(f.field.Interface().([]string), ","), help)
 			values[f.name] = ptr
 		}
 	}

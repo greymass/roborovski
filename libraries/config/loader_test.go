@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -894,5 +895,51 @@ name = should-not-override
 
 	if cfg.Name != "should-not-override" {
 		t.Errorf("Name = %q, want %q", cfg.Name, "should-not-override")
+	}
+}
+
+func TestFlagSet_HelpShowsDefaults(t *testing.T) {
+	type Config struct {
+		Name    string        `name:"name" default:"svc" help:"Service name"`
+		Count   int           `name:"count" default:"10" help:"Count"`
+		Big     int64         `name:"big" default:"4096" help:"Big"`
+		Workers uint          `name:"workers" default:"4" help:"Workers"`
+		Small   uint32        `name:"small" default:"7" help:"Small"`
+		On      bool          `name:"on" default:"true" help:"On"`
+		Off     bool          `name:"off" help:"Off"`
+		Timeout time.Duration `name:"timeout" default:"30s" help:"Timeout"`
+		Items   []string      `name:"items" default:"a,b" help:"Items"`
+		Empty   string        `name:"empty" help:"Empty"`
+	}
+
+	cfg := &Config{}
+	v := reflect.ValueOf(cfg).Elem()
+	fields := parseStructTags(v, v.Type())
+	if err := applyDefaults(fields); err != nil {
+		t.Fatal(err)
+	}
+	fs, _, _ := newFlagSet(fields, "config")
+
+	want := map[string]string{
+		"name": "svc", "count": "10", "big": "4096", "workers": "4", "small": "7",
+		"on": "true", "off": "false", "timeout": "30s", "items": "a,b", "empty": "",
+	}
+	for name, def := range want {
+		fl := fs.Lookup(name)
+		if fl == nil {
+			t.Fatalf("flag %s not registered", name)
+		}
+		if fl.DefValue != def {
+			t.Errorf("%s DefValue = %q, want %q", name, fl.DefValue, def)
+		}
+	}
+
+	var out strings.Builder
+	fs.SetOutput(&out)
+	fs.PrintDefaults()
+	for _, s := range []string{`(default "svc")`, "(default 10)", "(default 30s)", "(default true)", `(default "a,b")`} {
+		if !strings.Contains(out.String(), s) {
+			t.Errorf("help output missing %s:\n%s", s, out.String())
+		}
 	}
 }
