@@ -266,9 +266,11 @@ func parseGetActionsRequest(r *http.Request) (*GetActionsRequest, error) {
 		}
 	}
 	if offsetParam, found := params["offset"]; found {
-		if offset, ok := encoding.MaybeGetInt64(offsetParam); ok {
-			req.Offset = offset
+		offset, ok := encoding.MaybeGetInt64(offsetParam)
+		if !ok || offset < -100 || offset > 100 {
+			return nil, fmt.Errorf("%w: offset must be an integer from -100 to 100", errInvalidLimit)
 		}
+		req.Offset = offset
 	}
 	if v, ok := params["contract"].(string); ok {
 		req.Contract = v

@@ -46,7 +46,9 @@ paths:
           schema:
             type: integer
             default: -20
-          description: Count and direction (negative = descending)
+            minimum: -100
+            maximum: 100
+          description: Count and direction (negative = descending, 0 = one row)
         - name: contract
           in: query
           required: false
@@ -74,7 +76,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/GetActionsResponse"
         "400":
-          description: Bad request
+          description: Bad request. An offset outside -100 to 100, or one that is not an integer, returns an error beginning with invalid_limit.
           content:
             application/json:
               schema:
@@ -110,7 +112,9 @@ paths:
                 offset:
                   type: integer
                   default: -20
-                  description: Count and direction (negative = descending)
+                  minimum: -100
+                  maximum: 100
+                  description: Count and direction (negative = descending, 0 = one row)
                 contract:
                   type: string
                   description: Filter by contract
@@ -129,7 +133,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/GetActionsResponse"
         "400":
-          description: Bad request
+          description: Bad request. An offset outside -100 to 100, or one that is not an integer, returns an error beginning with invalid_limit.
           content:
             application/json:
               schema:
@@ -161,6 +165,7 @@ paths:
           schema:
             type: integer
             default: 20
+            minimum: 1
             maximum: 100
           description: Max results (1-100)
         - name: order
@@ -232,7 +237,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/AccountActivityResponse"
         "400":
-          description: Bad request
+          description: Bad request. A limit outside 1 to 100, or one that is not an integer, returns code invalid_limit.
           content:
             application/json:
               schema:
@@ -263,9 +268,10 @@ paths:
           required: false
           schema:
             type: integer
-            default: 100
-            maximum: 1000
-          description: Max results (1-1000)
+            default: 20
+            minimum: 1
+            maximum: 100
+          description: Max results (1-100)
         - name: order
           in: query
           required: false
@@ -328,7 +334,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/AccountUsageResponse"
         "400":
-          description: Bad request
+          description: Bad request. A limit outside 1 to 100, or one that is not an integer, returns code invalid_limit.
           content:
             application/json:
               schema:
@@ -359,9 +365,10 @@ paths:
           required: false
           schema:
             type: integer
-            default: 100
-            maximum: 1000
-          description: Max results (1-1000)
+            default: 20
+            minimum: 1
+            maximum: 100
+          description: Max results (1-100)
         - name: order
           in: query
           required: false
@@ -431,7 +438,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/AccountLogResponse"
         "400":
-          description: Bad request
+          description: Bad request. A limit outside 1 to 100, or one that is not an integer, returns code invalid_limit.
           content:
             application/json:
               schema:

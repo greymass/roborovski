@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -59,6 +60,10 @@ func newAccountQuery(
 	reader.GetStateProps(true)
 
 	req, err := parseAccountRequestWithSuffix(r, suffix)
+	if errors.Is(err, errInvalidLimit) {
+		writeAccountActivityError(w, "invalid_limit", "limit must be an integer from 1 to 100", http.StatusBadRequest)
+		return nil, false
+	}
 	if err != nil {
 		writeAccountActivityError(w, "invalid_request", err.Error(), http.StatusBadRequest)
 		return nil, false

@@ -3,6 +3,7 @@ package internal
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -15,6 +16,8 @@ import (
 	"github.com/greymass/roborovski/libraries/querytrace"
 	"github.com/greymass/roborovski/libraries/server"
 )
+
+var errInvalidLimit = errors.New("invalid_limit")
 
 type AccountActivityRequest struct {
 	Limit     int64  `json:"limit"`
@@ -88,7 +91,7 @@ func HandleAccountActivity(
 
 func parseAccountRequestWithSuffix(r *http.Request, suffix string) (*AccountActivityRequest, error) {
 	req := &AccountActivityRequest{
-		Limit:  100,
+		Limit:  20,
 		Order:  "desc",
 		Decode: true,
 	}
@@ -106,15 +109,11 @@ func parseAccountRequestWithSuffix(r *http.Request, suffix string) (*AccountActi
 	}
 
 	if limitParam, ok := params["limit"]; ok {
-		if limit, ok := encoding.MaybeGetInt64(limitParam); ok {
-			req.Limit = limit
-			if req.Limit < 1 {
-				req.Limit = 1
-			}
-			if req.Limit > 1000 {
-				req.Limit = 1000
-			}
+		limit, ok := encoding.MaybeGetInt64(limitParam)
+		if !ok || limit < 1 || limit > 100 {
+			return nil, fmt.Errorf("%w: limit must be an integer from 1 to 100", errInvalidLimit)
 		}
+		req.Limit = limit
 	}
 	if v, ok := params["order"].(string); ok {
 		if v == "asc" || v == "desc" {
