@@ -461,19 +461,17 @@ func applyFlags(fields []fieldInfo, values map[string]interface{}, fs *flag.Flag
 
 		switch v := ptr.(type) {
 		case *string:
-			if *v != "" {
-				if f.fieldType.Kind() == reflect.Slice && f.fieldType.Elem().Kind() == reflect.String {
-					var slice []string
-					for _, item := range strings.Split(*v, ",") {
-						trimmed := strings.TrimSpace(item)
-						if trimmed != "" {
-							slice = append(slice, trimmed)
-						}
+			if f.fieldType.Kind() == reflect.Slice && f.fieldType.Elem().Kind() == reflect.String {
+				var slice []string
+				for _, item := range strings.Split(*v, ",") {
+					trimmed := strings.TrimSpace(item)
+					if trimmed != "" {
+						slice = append(slice, trimmed)
 					}
-					f.field.Set(reflect.ValueOf(slice))
-				} else {
-					f.field.SetString(*v)
 				}
+				f.field.Set(reflect.ValueOf(slice))
+			} else {
+				f.field.SetString(*v)
 			}
 		case *int:
 			f.field.SetInt(int64(*v))

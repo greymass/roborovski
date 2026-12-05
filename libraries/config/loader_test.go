@@ -943,3 +943,56 @@ func TestFlagSet_HelpShowsDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestLoad_EmptyFlagOverridesINI(t *testing.T) {
+	dir := t.TempDir()
+	iniPath := filepath.Join(dir, "config.ini")
+	os.WriteFile(iniPath, []byte("name = from-ini\nitems = a,b\n"), 0644)
+
+	type Config struct {
+		Name  string   `name:"name" default:"from-default"`
+		Items []string `name:"items" default:"x"`
+	}
+
+	cfg := &Config{}
+	err := LoadWithOptions(cfg, []string{"-config", iniPath, "--name=", "--items="}, &LoadOptions{
+		ConfigFlag:     "config",
+		SkipAutoConfig: true,
+	})
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if cfg.Name != "" {
+		t.Errorf("Name = %q, want empty", cfg.Name)
+	}
+	if len(cfg.Items) != 0 {
+		t.Errorf("Items = %v, want empty", cfg.Items)
+	}
+}
+
+func TestLoad_EmptyFlagOverridesDefault(t *testing.T) {
+	type Config struct {
+		Name  string   `name:"name" default:"from-default"`
+		Items []string `name:"items" default:"x"`
+	}
+
+	cfg := &Config{}
+	err := LoadWithOptions(cfg, []string{"--name=", "--items="}, &LoadOptions{SkipAutoConfig: true})
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if cfg.Name != "" || len(cfg.Items) != 0 {
+		t.Errorf("got Name=%q Items=%v, want both empty", cfg.Name, cfg.Items)
+	}
+}
+
+func TestLoad_EmptyFlagFailsRequired(t *testing.T) {
+	type Config struct {
+		Name string `name:"name" default:"x" required:"true"`
+	}
+	cfg := &Config{}
+	err := LoadWithOptions(cfg, []string{"--name="}, &LoadOptions{SkipAutoConfig: true})
+	if err == nil || !strings.Contains(err.Error(), "name") {
+		t.Fatalf("err = %v, want missing required name", err)
+	}
+}
