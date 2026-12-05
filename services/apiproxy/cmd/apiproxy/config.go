@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/greymass/roborovski/libraries/config"
 	"github.com/greymass/roborovski/services/apiproxy/internal/middleware"
@@ -36,7 +37,7 @@ type Config struct {
 
 	GlobalRateLimit       int `name:"global-rate-limit" default:"1000" help:"Requests per second one client may make across all routes (burst is twice this)"`
 	GlobalCacheDuration   int `name:"global-cache-duration" default:"1" help:"Global cache duration in seconds"`
-	GlobalTimeout         int `name:"global-timeout" default:"30" help:"Global timeout in seconds"`
+	GlobalTimeout         int `name:"global-timeout" default:"30" help:"Seconds a route's backend request may take, response body included, when the route sets no timeout"`
 	MaxConcurrentRequests int `name:"max-concurrent-requests" default:"10000" help:"Max concurrent requests"`
 
 	CircuitBreakerThreshold    int `name:"circuit-breaker-threshold" default:"5" help:"Consecutive backend failures that open the backend's circuit"`
@@ -124,4 +125,14 @@ func (c *Config) Validate() error {
 	}
 
 	return nil
+}
+
+const writeTimeoutMargin = 5 * time.Second
+
+func (c *Config) WriteTimeout() time.Duration {
+	longest := 0
+	for _, route := range c.Routes {
+		longest = max(longest, route.Timeout)
+	}
+	return time.Duration(longest)*time.Second + writeTimeoutMargin
 }

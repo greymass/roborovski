@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/greymass/roborovski/libraries/server"
+	"github.com/greymass/roborovski/services/apiproxy/internal/metrics"
 )
 
 func ConcurrencyMiddleware(limit int, next http.Handler) http.Handler {
@@ -11,9 +12,14 @@ func ConcurrencyMiddleware(limit int, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case slots <- struct{}{}:
-			defer func() { <-slots }()
+			metrics.RequestsInFlight.Inc()
+			defer func() {
+				metrics.RequestsInFlight.Dec()
+				<-slots
+			}()
 			next.ServeHTTP(w, r)
 		default:
+			metrics.ConcurrencyRejected.Inc()
 			w.Header().Set("Retry-After", "1")
 			server.WriteError(w, http.StatusServiceUnavailable, "server busy")
 		}

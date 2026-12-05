@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/greymass/roborovski/libraries/server"
+	"github.com/greymass/roborovski/services/apiproxy/internal/metrics"
 	"golang.org/x/time/rate"
 )
 
@@ -78,7 +79,7 @@ func NewRateLimiter(global *Buckets, route RouteBuckets) *RateLimiter {
 	return &RateLimiter{global: global, route: route, now: time.Now}
 }
 
-func (rl *RateLimiter) allow(r *http.Request) (bool, time.Duration) {
+func (rl *RateLimiter) allow(r *http.Request) (string, time.Duration) {
 	client := ClientBucket(r)
 	now := rl.now()
 	var routeRes *rate.Reservation
@@ -86,7 +87,7 @@ func (rl *RateLimiter) allow(r *http.Request) (bool, time.Duration) {
 		if buckets := rl.route(r); buckets != nil {
 			var wait time.Duration
 			if routeRes, wait = buckets.reserve(client, now); routeRes == nil {
-				return false, wait
+				return "route", wait
 			}
 		}
 	}
@@ -94,14 +95,15 @@ func (rl *RateLimiter) allow(r *http.Request) (bool, time.Duration) {
 		if routeRes != nil {
 			routeRes.CancelAt(now)
 		}
-		return false, wait
+		return "global", wait
 	}
-	return true, 0
+	return "", 0
 }
 
 func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ok, wait := rl.allow(r); !ok {
+		if limit, wait := rl.allow(r); limit != "" {
+			metrics.RateLimitExceeded.WithLabelValues(RouteLabel(r), limit).Inc()
 			w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
 			server.WriteError(w, http.StatusTooManyRequests, "rate limit exceeded")
 			return

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -25,6 +26,8 @@ type route struct {
 }
 
 type Backend struct {
+	Name          string
+	Timeout       time.Duration
 	URL           *url.URL
 	ReverseProxy  *httputil.ReverseProxy
 	Circuit       *Circuit
@@ -33,7 +36,12 @@ type Backend struct {
 	Validator     *RouteValidator
 }
 
-type outcomeKey struct{}
+type exchangeKey struct{}
+
+type exchange struct {
+	outcome Outcome
+	status  int
+}
 
 type Proxy struct {
 	routes       []route
@@ -66,7 +74,6 @@ func (p *Proxy) AddBackend(path, suffix, backend string, timeout int, cacheDurat
 			IdleConnTimeout:       90 * time.Second,
 			TLSHandshakeTimeout:   10 * time.Second,
 			ExpectContinueTimeout: 1 * time.Second,
-			ResponseHeaderTimeout: time.Duration(timeout) * time.Second,
 		}
 	} else {
 		transport = &http.Transport{
@@ -74,7 +81,6 @@ func (p *Proxy) AddBackend(path, suffix, backend string, timeout int, cacheDurat
 			IdleConnTimeout:       90 * time.Second,
 			TLSHandshakeTimeout:   10 * time.Second,
 			ExpectContinueTimeout: 1 * time.Second,
-			ResponseHeaderTimeout: time.Duration(timeout) * time.Second,
 		}
 	}
 
@@ -91,17 +97,23 @@ func (p *Proxy) AddBackend(path, suffix, backend string, timeout int, cacheDurat
 		},
 		Transport: transport,
 		ModifyResponse: func(resp *http.Response) error {
-			if outcome, ok := resp.Request.Context().Value(outcomeKey{}).(*Outcome); ok {
-				*outcome = classifyStatus(resp.StatusCode)
+			if ex, ok := resp.Request.Context().Value(exchangeKey{}).(*exchange); ok {
+				ex.outcome = classifyStatus(resp.StatusCode)
+				ex.status = resp.StatusCode
 			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			if outcome, ok := r.Context().Value(outcomeKey{}).(*Outcome); ok {
-				*outcome = classifyError(r.Context(), err)
+			status, message := http.StatusBadGateway, "bad gateway"
+			if isDeadline(r.Context(), err) {
+				status, message = http.StatusGatewayTimeout, "backend timeout"
+			}
+			if ex, ok := r.Context().Value(exchangeKey{}).(*exchange); ok {
+				ex.outcome = classifyError(r.Context(), err)
+				ex.status = status
 			}
 			log.Printf("Proxy error for %s: %v", path, err)
-			http.Error(w, "Bad Gateway", http.StatusBadGateway)
+			server.WriteError(w, status, message)
 		},
 	}
 
@@ -119,6 +131,8 @@ func (p *Proxy) AddBackend(path, suffix, backend string, timeout int, cacheDurat
 		Path:   path,
 		Suffix: suffix,
 		Backend: &Backend{
+			Name:          backend,
+			Timeout:       time.Duration(timeout) * time.Second,
 			URL:           parsedURL,
 			ReverseProxy:  reverseProxy,
 			Circuit:       circuit,
@@ -176,6 +190,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	backend := rt.Backend
+	routeName := RouteKey(rt.Path, rt.Suffix)
 
 	var body []byte
 	var err error
@@ -191,14 +206,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if backend.Validator.Enabled() {
 		if !backend.Validator.ValidateQuery(r.URL.Query()) {
-			metrics.ValidationRejected.WithLabelValues(r.URL.Path, "query").Inc()
+			metrics.ValidationRejected.WithLabelValues(routeName, "query").Inc()
 			log.Printf("REJECTED invalid query: %s %s", r.Method, r.URL.Path)
 			http.Error(w, "Bad Request: invalid query parameters", http.StatusBadRequest)
 			return
 		}
 
 		if !backend.Validator.ValidateBody(body) {
-			metrics.ValidationRejected.WithLabelValues(r.URL.Path, "body").Inc()
+			metrics.ValidationRejected.WithLabelValues(routeName, "body").Inc()
 			log.Printf("REJECTED invalid body: %s %s", r.Method, r.URL.Path)
 			http.Error(w, "Bad Request: invalid request body", http.StatusBadRequest)
 			return
@@ -212,7 +227,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		cacheKey = p.cache.GenerateKey(r, body)
 
 		if cached, ok := p.cache.Get(cacheKey); ok {
-			metrics.CacheHits.Inc()
+			metrics.CacheHits.WithLabelValues(routeName).Inc()
 			log.Printf("CACHE HIT: %s %s", r.Method, r.URL.Path)
 
 			for k, v := range cached.Headers {
@@ -226,7 +241,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		metrics.CacheMisses.Inc()
+		metrics.CacheMisses.WithLabelValues(routeName).Inc()
 		log.Printf("CACHE MISS: %s %s", r.Method, r.URL.Path)
 	}
 
@@ -236,10 +251,19 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	outcome := OutcomeSuccess
-	ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), outcomeKey{}, &outcome), 30*time.Second)
+	ex := &exchange{outcome: OutcomeSuccess}
+	ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), exchangeKey{}, ex), backend.Timeout)
 	defer cancel()
 	r = r.WithContext(ctx)
+	start := time.Now()
+	defer func() {
+		code := strconv.Itoa(ex.status)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			code = strconv.Itoa(http.StatusGatewayTimeout)
+		}
+		metrics.BackendRequestsTotal.WithLabelValues(backend.Name, code).Inc()
+		metrics.BackendDuration.WithLabelValues(backend.Name, code).Observe(time.Since(start).Seconds())
+	}()
 
 	var crw *CachingResponseWriter
 	var responseWriter http.ResponseWriter
@@ -254,16 +278,24 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	backend.ReverseProxy.ServeHTTP(responseWriter, r)
 
-	if outcome == OutcomeSuspect {
+	if ex.outcome == OutcomeSuspect {
 		go backend.Circuit.Confirm()
 	} else {
-		backend.Circuit.Record(outcome)
+		backend.Circuit.Record(ex.outcome)
 	}
 
 	if cacheEnabled && crw != nil && crw.statusCode >= 200 && crw.statusCode < 300 {
 		cached := crw.ToCachedResponse(backend.CacheDuration)
 		p.cache.Set(cacheKey, cached)
 	}
+}
+
+func isDeadline(ctx context.Context, err error) bool {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 func matchPath(requestPath, routePath string) bool {

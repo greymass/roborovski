@@ -139,9 +139,11 @@ func main() {
 	mux.Handle("/docs/", docsHandler)
 
 	handler := middleware.CorrelationMiddleware(
-		clientIP.Middleware(
-			middleware.LoggingMiddleware(
-				rateLimiter.Middleware(mux),
+		middleware.MetricsMiddleware(proxyHandler.Route,
+			clientIP.Middleware(
+				middleware.LoggingMiddleware(
+					rateLimiter.Middleware(mux),
+				),
 			),
 		),
 	)
@@ -149,7 +151,7 @@ func main() {
 	httpServer := &http.Server{
 		Handler:      handler,
 		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 30 * time.Second,
+		WriteTimeout: cfg.WriteTimeout(),
 		IdleTimeout:  120 * time.Second,
 	}
 
@@ -194,7 +196,7 @@ func main() {
 
 	logger.Printf("startup", "Shutting down gracefully...")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.WriteTimeout())
 	defer cancel()
 
 	if err := httpServer.Shutdown(ctx); err != nil {

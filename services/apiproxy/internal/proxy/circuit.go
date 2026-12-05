@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/greymass/roborovski/libraries/logger"
+	"github.com/greymass/roborovski/services/apiproxy/internal/metrics"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -53,6 +54,7 @@ type Circuit struct {
 }
 
 func NewCircuit(name string, settings CircuitSettings, probe func(ctx context.Context) error) *Circuit {
+	metrics.CircuitBreakerOpen.WithLabelValues(name).Set(0)
 	return &Circuit{
 		name:         name,
 		threshold:    settings.Threshold,
@@ -114,6 +116,7 @@ func (c *Circuit) recordFailure() {
 	c.open = true
 	c.failures = 0
 	c.openUntil = time.Now().Add(c.openDuration)
+	metrics.CircuitBreakerOpen.WithLabelValues(c.name).Set(1)
 	logger.Printf(circuitLogCategory, "Circuit for %s opened for %s", c.name, c.openDuration)
 	go c.recover()
 }
@@ -147,6 +150,7 @@ func (c *Circuit) recover() {
 			c.open = false
 			c.failures = 0
 			c.mu.Unlock()
+			metrics.CircuitBreakerOpen.WithLabelValues(c.name).Set(0)
 			logger.Printf(circuitLogCategory, "Circuit for %s closed", c.name)
 			return
 		}
@@ -157,7 +161,13 @@ func (c *Circuit) runProbe() error {
 	_, err, _ := c.probes.Do("probe", func() (interface{}, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 		defer cancel()
-		return nil, c.probe(ctx)
+		err := c.probe(ctx)
+		result := "ok"
+		if err != nil {
+			result = "fail"
+		}
+		metrics.BackendProbesTotal.WithLabelValues(c.name, result).Inc()
+		return nil, err
 	})
 	return err
 }
