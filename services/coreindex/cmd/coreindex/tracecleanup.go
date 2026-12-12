@@ -4,16 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/greymass/roborovski/libraries/logger"
 )
 
 // trace_index_ goes last so a stride stays listed until its other files are gone.
-var traceFilePrefixes = []string{"trace_", "trace_trx_id_", "trace_index_"}
+func traceStrideFiles(span string) []string {
+	return []string{"trace_" + span + ".log", "trace_" + span + ".clog", "trace_trx_id_" + span + ".log", "trace_index_" + span + ".log"}
+}
 
 type traceCleaner struct {
 	dir     string
@@ -55,9 +59,17 @@ func (c *traceCleaner) clean(committed uint32) (int, error) {
 	limit := uint64(committed) + 1 - uint64(c.delay)
 	removed := 0
 	for uint64(c.next)+uint64(c.stride) <= limit {
-		span := fmt.Sprintf("%010d-%010d", c.next, c.next+c.stride)
-		for _, p := range traceFilePrefixes {
-			ok, err := c.remove(p + span + ".log")
+		names := traceStrideFiles(fmt.Sprintf("%010d-%010d", c.next, c.next+c.stride))
+		if c.mode == "move" && !c.dryRun {
+			for _, name := range names {
+				_, serr := os.Lstat(filepath.Join(c.dir, name))
+				if _, err := os.Lstat(filepath.Join(c.archive, name)); err == nil && serr == nil {
+					return removed, fmt.Errorf("%s already exists in %s; move or remove it to let cleanup continue", name, c.archive)
+				}
+			}
+		}
+		for _, name := range names {
+			ok, err := c.remove(name)
 			if err != nil {
 				return removed, err
 			}
@@ -92,22 +104,75 @@ func runTraceCleaner(ctx context.Context, c *traceCleaner, head *atomic.Uint32, 
 
 func (c *traceCleaner) remove(name string) (bool, error) {
 	src := filepath.Join(c.dir, name)
-	if c.dryRun {
-		if _, err := os.Stat(src); err == nil {
-			logger.Printf("sync", "Trace cleanup (dry run): would %s %s", c.mode, name)
+	if _, err := os.Lstat(src); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
 		}
+		return false, err
+	}
+	if c.dryRun {
+		logger.Printf("sync", "Trace cleanup (dry run): would %s %s", c.mode, name)
 		return false, nil
 	}
-	var err error
 	if c.mode == "move" {
-		err = os.Rename(src, filepath.Join(c.archive, name))
-	} else {
-		err = os.Remove(src)
+		if err := moveFile(src, filepath.Join(c.archive, name)); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+	if err := os.Remove(src); err != nil {
+		return false, err
 	}
-	return err == nil, err
+	return true, nil
+}
+
+func moveFile(src, dst string) error {
+	err := os.Rename(src, dst)
+	if !errors.Is(err, syscall.EXDEV) {
+		return err
+	}
+	tmp := dst + ".partial"
+	if err := copyFileSynced(src, tmp); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		return err
+	}
+	if err := syncDir(filepath.Dir(dst)); err != nil {
+		return err
+	}
+	return os.Remove(src)
+}
+
+func copyFileSynced(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }
 
 func lowestTraceStride(dir string, stride uint32) (uint32, bool, error) {

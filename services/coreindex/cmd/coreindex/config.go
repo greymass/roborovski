@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"time"
 )
@@ -38,9 +39,9 @@ type Config struct {
 	StreamSocket     string `name:"stream-socket" default:"./corestream.sock" help:"Streaming API unix socket (use 'none' to disable)"`
 	StreamMaxClients int    `name:"stream-max-clients" default:"10" help:"Maximum concurrent stream clients"`
 
-	TraceCleanupMode        string `name:"trace-cleanup-mode" help:"Trace file cleanup mode: '' (disabled), 'delete', or 'move'"`
+	TraceCleanupMode        string `name:"trace-cleanup-mode" help:"After each durable commit that adds blocks, 'delete' deletes and 'move' moves to trace-cleanup-archive-path every trace stride whose last block is at least trace-cleanup-block-delay blocks below the committed head; empty disables cleanup"`
 	TraceCleanupArchivePath string `name:"trace-cleanup-archive-path" help:"Archive path for 'move' mode (required for move)"`
-	TraceCleanupBlockDelay  int    `name:"trace-cleanup-block-delay" default:"10000" help:"Blocks to write AFTER stride before cleanup"`
+	TraceCleanupBlockDelay  int    `name:"trace-cleanup-block-delay" default:"10000" help:"Blocks the committed head must be past a trace stride's last block before cleanup deletes or moves that stride"`
 	TraceCleanupDryRun      bool   `name:"trace-cleanup-dry-run" help:"Dry run mode: log actions without performing them"`
 
 	LogFilter   []string `name:"log-filter" default:"startup,sync,http,stream" help:"Log category filter (comma-separated)"`
@@ -73,22 +74,28 @@ func (c *Config) ValidateTraceCleanup() error {
 		return nil
 	}
 
+	if c.TraceCleanupMode != "delete" && c.TraceCleanupMode != "move" {
+		return fmt.Errorf("invalid trace-cleanup-mode: '%s' (must be 'delete' or 'move')", c.TraceCleanupMode)
+	}
+	if c.TraceCleanupBlockDelay <= 0 || int64(c.TraceCleanupBlockDelay) > math.MaxUint32 {
+		return fmt.Errorf("trace-cleanup-block-delay must be between 1 and %d when cleanup is enabled", uint32(math.MaxUint32))
+	}
+
 	switch c.TraceCleanupMode {
 	case "delete":
-		if c.TraceCleanupBlockDelay <= 0 {
-			return fmt.Errorf("trace-cleanup-block-delay must be > 0 when cleanup is enabled")
-		}
 		return nil
 
 	case "move":
 		if c.TraceCleanupArchivePath == "" {
 			return fmt.Errorf("trace-cleanup-archive-path is required when trace-cleanup-mode=move")
 		}
-		if c.TraceCleanupBlockDelay <= 0 {
-			return fmt.Errorf("trace-cleanup-block-delay must be > 0 when cleanup is enabled")
-		}
 		if err := os.MkdirAll(c.TraceCleanupArchivePath, 0755); err != nil {
 			return fmt.Errorf("cannot create archive directory %s: %w", c.TraceCleanupArchivePath, err)
+		}
+		archive, aerr := os.Stat(c.TraceCleanupArchivePath)
+		traces, terr := os.Stat(c.TracePath)
+		if aerr == nil && terr == nil && os.SameFile(archive, traces) {
+			return fmt.Errorf("trace-cleanup-archive-path %s is the trace directory", c.TraceCleanupArchivePath)
 		}
 		return nil
 

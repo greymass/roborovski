@@ -2151,11 +2151,11 @@ func main() {
 	var cleanHead atomic.Uint32
 	cleanWake := make(chan struct{}, 1)
 	commit := func() error {
-		_, err := publisher.Commit(store, abiWriter)
+		changed, err := publisher.Commit(store, abiWriter)
 		if err == nil {
 			head := publisher.Manifest().Head
 			follower.RecordWriterCommit(head)
-			if cleaner != nil {
+			if cleaner != nil && changed {
 				cleanHead.Store(head)
 				select {
 				case cleanWake <- struct{}{}:
@@ -2311,11 +2311,6 @@ func main() {
 	defer cancel()
 
 	if cleaner != nil {
-		cleanHead.Store(publisher.Manifest().Head)
-		select {
-		case cleanWake <- struct{}{}:
-		default:
-		}
 		go runTraceCleaner(ctx, cleaner, &cleanHead, cleanWake)
 	}
 

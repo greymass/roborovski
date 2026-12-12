@@ -5,15 +5,18 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 )
 
 func writeStrides(t *testing.T, dir string, lo, hi, stride uint32) {
 	t.Helper()
 	for b := lo; b < hi; b += stride {
-		span := fmt.Sprintf("%010d-%010d", b, b+stride)
-		for _, p := range traceFilePrefixes {
-			if err := os.WriteFile(filepath.Join(dir, p+span+".log"), []byte("x"), 0o644); err != nil {
+		for _, name := range traceStrideFiles(fmt.Sprintf("%010d-%010d", b, b+stride)) {
+			if strings.HasSuffix(name, ".clog") {
+				continue
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -104,5 +107,85 @@ func TestTraceCleanerDryRunLeavesFiles(t *testing.T) {
 	}
 	if got := listDir(t, dir); len(got) != 6 {
 		t.Errorf("dry run changed files: %v", got)
+	}
+}
+
+func TestTraceCleanerRemovesCompressedTraces(t *testing.T) {
+	dir := t.TempDir()
+	writeStrides(t, dir, 0, 1000, 500)
+	if err := os.Rename(filepath.Join(dir, "trace_0000000000-0000000500.log"), filepath.Join(dir, "trace_0000000000-0000000500.clog")); err != nil {
+		t.Fatal(err)
+	}
+	c := &traceCleaner{dir: dir, mode: "delete", stride: 500, delay: 1}
+	if removed, err := c.clean(500); err != nil || removed != 3 {
+		t.Fatalf("removed %d, err %v", removed, err)
+	}
+	if got := listDir(t, dir); len(got) != 3 || got[0] != "trace_0000000500-0000001000.log" {
+		t.Errorf("left %v", got)
+	}
+}
+
+func TestTraceCleanerMoveRefusesToOverwriteArchive(t *testing.T) {
+	dir, archive := t.TempDir(), t.TempDir()
+	writeStrides(t, dir, 0, 500, 500)
+	kept := filepath.Join(archive, "trace_trx_id_0000000000-0000000500.log")
+	if err := os.WriteFile(kept, []byte("archived"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := &traceCleaner{dir: dir, mode: "move", archive: archive, stride: 500, delay: 1}
+	if removed, err := c.clean(500); err == nil || removed != 0 {
+		t.Fatalf("removed %d, err %v; want a collision error", removed, err)
+	}
+	if got := listDir(t, dir); len(got) != 3 {
+		t.Errorf("trace dir holds %v, want the whole stride kept", got)
+	}
+	if b, _ := os.ReadFile(kept); string(b) != "archived" {
+		t.Errorf("archived file overwritten: %q", b)
+	}
+}
+
+func TestTraceCleanerMoveResumesPartlyMovedStride(t *testing.T) {
+	dir, archive := t.TempDir(), t.TempDir()
+	writeStrides(t, dir, 0, 1000, 500)
+	name := "trace_0000000000-0000000500.log"
+	if err := os.Rename(filepath.Join(dir, name), filepath.Join(archive, name)); err != nil {
+		t.Fatal(err)
+	}
+	c := &traceCleaner{dir: dir, mode: "move", archive: archive, stride: 500, delay: 1}
+	if removed, err := c.clean(500); err != nil || removed != 2 {
+		t.Fatalf("removed %d, err %v", removed, err)
+	}
+	if got := listDir(t, archive); len(got) != 3 {
+		t.Errorf("archive holds %v", got)
+	}
+}
+
+func TestTraceCleanerMoveKeepsFilesWhenArchiveIsGone(t *testing.T) {
+	dir := t.TempDir()
+	archive := filepath.Join(t.TempDir(), "gone")
+	writeStrides(t, dir, 0, 1000, 500)
+	c := &traceCleaner{dir: dir, mode: "move", archive: archive, stride: 500, delay: 1}
+	if _, err := c.clean(500); err == nil {
+		t.Fatal("want an error when the archive directory is missing")
+	}
+	if got := listDir(t, dir); len(got) != 6 {
+		t.Errorf("trace dir holds %v", got)
+	}
+	if c.next != 0 {
+		t.Errorf("cursor advanced to %d past files still on disk", c.next)
+	}
+}
+
+func TestCopyFileSynced(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	if err := os.WriteFile(src, []byte("trace"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyFileSynced(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(dst); string(b) != "trace" {
+		t.Errorf("copy holds %q", b)
 	}
 }
