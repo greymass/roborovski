@@ -353,26 +353,17 @@ func GetInfo(conf *Config) (GetInfoResponse, error) {
 		return rv, errors.New("no trace files found")
 	}
 
-	sliceIndex, err := openSliceIndex(fmt.Sprintf("%s/%s", conf.Dir, lastSlice), conf)
+	rv, err := scanIndexHeadLib(fmt.Sprintf("%s/%s", conf.Dir, lastSlice), conf)
 	if err != nil {
 		return rv, err
 	}
-	defer sliceIndex.Close()
-
-	var entry IndexEntryVariant
-	dec := chain.NewDecoder(sliceIndex)
-	for {
-		err = dec.DecodeVariant(&entry)
-		if err != nil {
-			if err == io.EOF || errors.Is(err, io.ErrUnexpectedEOF) {
-				break
+	// trace_api writes each LIB entry into the stride holding the LIB block, which can trail the head's stride.
+	if rv.Lib == 0 && len(lastSlice) >= 37 && lastSlice[:12] == "trace_index_" {
+		if lower, perr := strconv.ParseUint(lastSlice[12:22], 10, 32); perr == nil && lower >= uint64(conf.Stride) {
+			prev := fmt.Sprintf("%s/trace_index_%010d-%010d.log", conf.Dir, lower-uint64(conf.Stride), lower)
+			if prevInfo, perr := scanIndexHeadLib(prev, conf); perr == nil {
+				rv.Lib = prevInfo.Lib
 			}
-			return rv, err
-		}
-		if entry.Block != nil && entry.Block.Number > rv.Head {
-			rv.Head = entry.Block.Number
-		} else if entry.Lib != nil && entry.Lib.Lib > rv.Lib {
-			rv.Lib = entry.Lib.Lib
 		}
 	}
 
@@ -384,6 +375,32 @@ func GetInfo(conf *Config) (GetInfoResponse, error) {
 	getInfoCacheMu.Unlock()
 
 	return rv, nil
+}
+
+func scanIndexHeadLib(path string, conf *Config) (GetInfoResponse, error) {
+	var rv GetInfoResponse
+	sliceIndex, err := openSliceIndex(path, conf)
+	if err != nil {
+		return rv, err
+	}
+	defer sliceIndex.Close()
+
+	var entry IndexEntryVariant
+	dec := chain.NewDecoder(sliceIndex)
+	for {
+		err = dec.DecodeVariant(&entry)
+		if err != nil {
+			if err == io.EOF || errors.Is(err, io.ErrUnexpectedEOF) {
+				return rv, nil
+			}
+			return rv, err
+		}
+		if entry.Block != nil && entry.Block.Number > rv.Head {
+			rv.Head = entry.Block.Number
+		} else if entry.Lib != nil && entry.Lib.Lib > rv.Lib {
+			rv.Lib = entry.Lib.Lib
+		}
+	}
 }
 
 func strideFmt(blockNum uint32, conf *Config) string {

@@ -634,3 +634,32 @@ func TestGetInfo_SkipsAheadOverSeveralNewStrides(t *testing.T) {
 		t.Errorf("GetInfo() = %+v, want head and LIB 1999 from the newest stride", info)
 	}
 }
+
+func TestGetInfo_TakesLIBFromPreviousStride(t *testing.T) {
+	tmpDir := t.TempDir()
+	conf := &Config{Stride: 500, Dir: tmpDir}
+
+	if err := createTestIndexFile(filepath.Join(tmpDir, "trace_index_0000000000-0000000500.log"), 499, 480); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(tmpDir, "trace_index_0000000500-0000001000.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary.Write(f, binary.LittleEndian, HeaderVersion)
+	f.Write([]byte{0})
+	id := [32]byte{0xAB}
+	f.Write(id[:])
+	binary.Write(f, binary.LittleEndian, uint32(510))
+	binary.Write(f, binary.LittleEndian, uint64(0))
+	f.Close()
+	time.Sleep(getInfoCacheTTL + 50*time.Millisecond)
+
+	info, err := GetInfo(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Head != 510 || info.Lib != 480 {
+		t.Errorf("GetInfo() = %+v, want head 510 from the newest stride and LIB 480 from the one before", info)
+	}
+}
