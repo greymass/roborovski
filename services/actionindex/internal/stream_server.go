@@ -20,6 +20,7 @@ type StreamServer struct {
 	wsServer  *StreamWebSocketServer
 
 	maxClients        int
+	clientSlots       atomic.Int64
 	heartbeatInterval int
 
 	catchupSem chan struct{}
@@ -56,7 +57,7 @@ func NewStreamServer(
 }
 
 func (s *StreamServer) StartTCP(address string) error {
-	s.tcpServer = NewStreamTCPServer(s, s.maxClients)
+	s.tcpServer = NewStreamTCPServer(s)
 	if err := s.tcpServer.Listen(address); err != nil {
 		return err
 	}
@@ -65,12 +66,32 @@ func (s *StreamServer) StartTCP(address string) error {
 }
 
 func (s *StreamServer) StartWebSocket(address string) error {
-	s.wsServer = NewStreamWebSocketServer(s, s.maxClients)
+	s.wsServer = NewStreamWebSocketServer(s)
 	if err := s.wsServer.Listen(address); err != nil {
 		return err
 	}
 	logger.Printf("stream", "WebSocket server listening on %s", address)
 	return nil
+}
+
+func (s *StreamServer) acquireClientSlot() bool {
+	for {
+		n := s.clientSlots.Load()
+		if n >= int64(s.maxClients) {
+			return false
+		}
+		if s.clientSlots.CompareAndSwap(n, n+1) {
+			return true
+		}
+	}
+}
+
+func (s *StreamServer) releaseClientSlot() {
+	s.clientSlots.Add(-1)
+}
+
+func (s *StreamServer) ClientCount() int64 {
+	return s.clientSlots.Load()
 }
 
 func (s *StreamServer) GetHeartbeatInterval() int {

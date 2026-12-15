@@ -19,8 +19,7 @@ import (
 )
 
 type StreamTCPServer struct {
-	server   *StreamServer
-	maxConns int
+	server *StreamServer
 
 	listener  net.Listener
 	clients   map[uint64]*streamTCPClient
@@ -38,10 +37,9 @@ type streamTCPClient struct {
 	client *StreamClient
 }
 
-func NewStreamTCPServer(server *StreamServer, maxConns int) *StreamTCPServer {
+func NewStreamTCPServer(server *StreamServer) *StreamTCPServer {
 	return &StreamTCPServer{
 		server:    server,
-		maxConns:  maxConns,
 		clients:   make(map[uint64]*streamTCPClient),
 		closeChan: make(chan struct{}),
 	}
@@ -81,17 +79,16 @@ func (ts *StreamTCPServer) acceptLoop() {
 			continue
 		}
 
-		ts.clientsMu.RLock()
-		connCount := len(ts.clients)
-		ts.clientsMu.RUnlock()
-
-		if connCount >= ts.maxConns {
+		if !ts.server.acquireClientSlot() {
 			ts.sendError(conn, ActionErrorMaxClients, "max clients reached")
 			conn.Close()
 			continue
 		}
 
-		go ts.handleConnection(conn)
+		go func() {
+			defer ts.server.releaseClientSlot()
+			ts.handleConnection(conn)
+		}()
 	}
 }
 
@@ -136,10 +133,9 @@ func (ts *StreamTCPServer) handleConnection(conn net.Conn) {
 
 	ts.clientsMu.Lock()
 	ts.clients[clientID] = tc
-	connCount := len(ts.clients)
 	ts.clientsMu.Unlock()
 
-	logger.Printf("stream", "TCP client %d connected (%d/%d)", clientID, connCount, ts.maxConns)
+	logger.Printf("stream", "TCP client %d connected (%d/%d)", clientID, ts.server.ClientCount(), ts.server.maxClients)
 
 	if err := ts.sendHeartbeat(conn); err != nil {
 		return
@@ -206,7 +202,6 @@ func (ts *StreamTCPServer) recvLoop(ctx context.Context, tc *streamTCPClient, ca
 func (ts *StreamTCPServer) removeClient(tc *streamTCPClient) {
 	ts.clientsMu.Lock()
 	delete(ts.clients, tc.id)
-	connCount := len(ts.clients)
 	ts.clientsMu.Unlock()
 
 	tc.client.Close()
@@ -214,7 +209,7 @@ func (ts *StreamTCPServer) removeClient(tc *streamTCPClient) {
 
 	actionsSent, uptime := tc.client.Stats()
 	logger.Printf("stream", "TCP client %d disconnected (sent %d actions in %v, %d/%d)",
-		tc.id, actionsSent, uptime.Round(time.Second), connCount, ts.maxConns)
+		tc.id, actionsSent, uptime.Round(time.Second), ts.server.ClientCount()-1, ts.server.maxClients)
 }
 
 func (ts *StreamTCPServer) decodeSubscribe(payload []byte) (ActionFilter, uint64, bool, error) {

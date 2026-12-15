@@ -160,7 +160,7 @@ func TestStreamGuarantee_ChaosReconciliation(t *testing.T) {
 	reader := &stubBaseReader{bySeq: map[uint64]chain.ActionTrace{}}
 	b := NewActionBroadcaster()
 	srv := NewStreamServer(b, idx, reader, nil, 10, 1, 4)
-	wss := NewStreamWebSocketServer(srv, 10)
+	wss := NewStreamWebSocketServer(srv)
 	if err := wss.Listen("127.0.0.1:0"); err != nil {
 		t.Fatal(err)
 	}

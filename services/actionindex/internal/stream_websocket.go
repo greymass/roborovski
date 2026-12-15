@@ -64,8 +64,7 @@ type wsErrorMessage struct {
 }
 
 type StreamWebSocketServer struct {
-	server   *StreamServer
-	maxConns int
+	server *StreamServer
 
 	httpServer *http.Server
 	listener   net.Listener
@@ -85,10 +84,9 @@ type wsStreamClient struct {
 	cancel context.CancelFunc
 }
 
-func NewStreamWebSocketServer(server *StreamServer, maxConns int) *StreamWebSocketServer {
+func NewStreamWebSocketServer(server *StreamServer) *StreamWebSocketServer {
 	return &StreamWebSocketServer{
 		server:    server,
-		maxConns:  maxConns,
 		clients:   make(map[uint64]*wsStreamClient),
 		closeChan: make(chan struct{}),
 	}
@@ -133,14 +131,11 @@ func (ws *StreamWebSocketServer) handleWebSocket(w http.ResponseWriter, r *http.
 		return
 	}
 
-	ws.clientsMu.RLock()
-	connCount := len(ws.clients)
-	ws.clientsMu.RUnlock()
-
-	if connCount >= ws.maxConns {
+	if !ws.server.acquireClientSlot() {
 		http.Error(w, "max connections reached", http.StatusServiceUnavailable)
 		return
 	}
+	defer ws.server.releaseClientSlot()
 
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		OriginPatterns:  []string{"*"},
@@ -206,10 +201,9 @@ func (ws *StreamWebSocketServer) handleWebSocket(w http.ResponseWriter, r *http.
 
 	ws.clientsMu.Lock()
 	ws.clients[clientID] = wsc
-	connCount = len(ws.clients)
 	ws.clientsMu.Unlock()
 
-	logger.Printf("stream", "WebSocket client %d connected (%d/%d)", clientID, connCount, ws.maxConns)
+	logger.Printf("stream", "WebSocket client %d connected (%d/%d)", clientID, ws.server.ClientCount(), ws.server.maxClients)
 
 	ws.wg.Add(1)
 	go func() {
@@ -278,7 +272,6 @@ func (ws *StreamWebSocketServer) recvLoop(ctx context.Context, wsc *wsStreamClie
 func (ws *StreamWebSocketServer) removeClient(wsc *wsStreamClient) {
 	ws.clientsMu.Lock()
 	delete(ws.clients, wsc.id)
-	connCount := len(ws.clients)
 	ws.clientsMu.Unlock()
 
 	wsc.cancel()
@@ -287,7 +280,7 @@ func (ws *StreamWebSocketServer) removeClient(wsc *wsStreamClient) {
 
 	actionsSent, uptime := wsc.client.Stats()
 	logger.Printf("stream", "WebSocket client %d disconnected (sent %d actions in %v, %d/%d)",
-		wsc.id, actionsSent, uptime.Round(time.Second), connCount, ws.maxConns)
+		wsc.id, actionsSent, uptime.Round(time.Second), ws.server.ClientCount()-1, ws.server.maxClients)
 }
 
 func buildWsActionMessage(action StreamedAction, decode bool, abiReader *abicache.Reader, subSeq uint64) wsActionMessage {

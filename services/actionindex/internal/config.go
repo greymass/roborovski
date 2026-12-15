@@ -21,7 +21,7 @@ type Config struct {
 	ReadOnly      bool   `name:"read-only" help:"Run in read-only mode (no indexing)"`
 
 	// Streaming
-	StreamMaxClients        int `name:"stream-max-clients" default:"100" min:"1" help:"Maximum concurrent streaming clients"`
+	StreamMaxClients        int `name:"stream-max-clients" default:"100" min:"1" help:"Maximum concurrent streaming clients across both stream listeners"`
 	StreamHeartbeatInterval int `name:"stream-heartbeat" default:"30" min:"1" max:"59" help:"Streaming heartbeat interval in seconds"`
 	StreamMaxCatchups       int `name:"stream-max-catchups" default:"4" min:"0" help:"Maximum concurrent catch-up phases (0 = unlimited)"`
 
