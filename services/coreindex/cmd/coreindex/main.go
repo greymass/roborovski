@@ -147,8 +147,9 @@ type processedStride struct {
 	abis           []abiEntry
 	incompleteFrom uint32
 	readErr        error
-	first          tracereader.BlockIdentity // header of blocks[0]
-	firstErr       error
+	first          tracereader.BlockIdentity
+	last           [32]byte
+	brk            *traceIdentityError
 }
 
 type abiEntry struct {
@@ -738,15 +739,21 @@ func syncFromTraceFiles(config *server.Config, traceConfig *tracereader.Config, 
 		return nil
 	}
 
+	written := parent
+	var lastWritten [32]byte
+
 	// writeStrideBlocks writes all blocks from a stride in order
 	writeStrideBlocks := func(ps *processedStride) error {
-		if parent != nil && len(ps.blocks) > 0 && ps.blocks[0].BlockNum == start {
-			if err := checkTraceParent(traceConfig.Dir, ps, *parent); err != nil {
+		if len(ps.blocks) > 0 {
+			if err := checkStrideStart(traceConfig.Dir, ps, start, written, written == parent); err != nil {
 				return err
 			}
 		}
 		for _, entry := range ps.blocks {
 			if *exit {
+				break
+			}
+			if ps.brk != nil && entry.BlockNum >= ps.brk.block {
 				break
 			}
 
@@ -820,6 +827,13 @@ func syncFromTraceFiles(config *server.Config, traceConfig *tracereader.Config, 
 			if err := abiWriter.Write(abi.blockNum, abi.contract, abi.abiJSON); err != nil {
 				return fmt.Errorf("write ABI for %d at block %d: %w", abi.contract, abi.blockNum, err)
 			}
+		}
+		if ps.brk != nil && nextBlock == ps.brk.block {
+			return ps.brk
+		}
+		if len(ps.blocks) > 0 && ps.brk == nil {
+			lastWritten = ps.last
+			written = &lastWritten
 		}
 		if sinceCommit+uint32(len(batch)) >= commitEvery {
 			return commitNow()
@@ -1196,8 +1210,15 @@ func gophers(config *server.Config, traceConfig *tracereader.Config, strideChan 
 
 				rawBlocks := prefetched.rawBlocks
 				strideStart := prefetched.strideStart
-				first, firstErr := firstTraceIdentity(rawBlocks)
 				strideEnd := prefetched.strideEnd
+				linked := rawBlocks
+				if n := int(strideEnd - strideStart + 1); len(linked) > n {
+					linked = linked[:n]
+				}
+				first, last, brk := linkStride(traceConfig.Dir, linked, strideStart)
+				if brk != nil {
+					brk.start = start
+				}
 
 				// Check for incomplete stride (missing blocks at end)
 				expectedBlocks := int(strideEnd - strideStart + 1)
@@ -1357,7 +1378,8 @@ func gophers(config *server.Config, traceConfig *tracereader.Config, strideChan 
 						abis:           strideABIs,
 						incompleteFrom: incompleteFrom,
 						first:          first,
-						firstErr:       firstErr,
+						last:           last,
+						brk:            brk,
 					}:
 						atomic.AddInt64(&totalChanSendNs, time.Since(t2).Nanoseconds())
 					case <-exitChan:

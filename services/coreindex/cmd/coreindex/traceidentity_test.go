@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,23 +71,58 @@ func decodes(d *fcraw.SliceDecoder) (ok bool) {
 // writeTraces writes blocks as trace_api's stride 0 to 500 files, with a LIB entry at the last block.
 func writeTraces(t *testing.T, dir string, blocks []realTrace) {
 	t.Helper()
-	index, data := new(bytes.Buffer), new(bytes.Buffer)
-	binary.Write(index, binary.LittleEndian, tracereader.HeaderVersion)
+	writeTraceStrides(t, dir, 500, blocks)
+}
+
+// writeTraceStrides writes blocks, in order, into trace_api's files of the given stride, with a LIB entry at the highest block in the last stride.
+func writeTraceStrides(t *testing.T, dir string, stride uint32, blocks []realTrace) {
+	t.Helper()
+	type files struct{ index, data *bytes.Buffer }
+	byStride := map[uint32]files{}
+	var top uint32
 	for _, b := range blocks {
-		index.WriteByte(0)
-		index.Write(b.id.ID[:])
-		binary.Write(index, binary.LittleEndian, b.id.Number)
-		binary.Write(index, binary.LittleEndian, uint64(data.Len()))
-		data.Write(b.raw)
+		lb := b.id.Number - b.id.Number%stride
+		f, ok := byStride[lb]
+		if !ok {
+			f = files{new(bytes.Buffer), new(bytes.Buffer)}
+			binary.Write(f.index, binary.LittleEndian, tracereader.HeaderVersion)
+			byStride[lb] = f
+		}
+		f.index.WriteByte(0)
+		f.index.Write(b.id.ID[:])
+		binary.Write(f.index, binary.LittleEndian, b.id.Number)
+		binary.Write(f.index, binary.LittleEndian, uint64(f.data.Len()))
+		f.data.Write(b.raw)
+		if b.id.Number > top {
+			top = b.id.Number
+		}
 	}
-	index.WriteByte(1)
-	binary.Write(index, binary.LittleEndian, blocks[len(blocks)-1].id.Number)
-	if err := os.WriteFile(filepath.Join(dir, "trace_index_0000000000-0000000500.log"), index.Bytes(), 0644); err != nil {
-		t.Fatal(err)
+	last := byStride[top-top%stride]
+	last.index.WriteByte(1)
+	binary.Write(last.index, binary.LittleEndian, top)
+	for lb, f := range byStride {
+		name := fmt.Sprintf("%010d-%010d.log", lb, lb+stride)
+		if err := os.WriteFile(filepath.Join(dir, "trace_index_"+name), f.index.Bytes(), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "trace_"+name), f.data.Bytes(), 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "trace_0000000000-0000000500.log"), data.Bytes(), 0644); err != nil {
-		t.Fatal(err)
+}
+
+// otherHistory returns blocks as another history at the same heights: each ID differs, and the first block follows no block in blocks.
+func otherHistory(blocks []realTrace) []realTrace {
+	out := make([]realTrace, len(blocks))
+	for i, b := range blocks {
+		prev := b.id.Previous
+		prev[31] ^= 0xff
+		o := withParent(b, prev)
+		o.id.ID[31] ^= 0xff
+		copy(o.raw[1:33], o.id.ID[:])
+		out[i] = o
 	}
+	return out
 }
 
 // withParent returns a copy of b whose previous ID is prev.
@@ -303,4 +339,50 @@ func storeFiles(t *testing.T, root string) map[string]int64 {
 		return nil
 	})
 	return out
+}
+
+func TestTraceIngestionStopsAtBreakInsideStride(t *testing.T) {
+	blocks := realTraces(t)
+	ts := newTraceStore(t)
+	writeTraces(t, ts.traces.Dir, append(append([]realTrace(nil), blocks...), otherHistory(blocks[5:])...))
+	stoppedAt(t, ts, 7, blocks[4].id.ID)
+}
+
+func TestTraceIngestionStopsAtBreakAcrossStrides(t *testing.T) {
+	blocks := realTraces(t)
+	ts := newTraceStore(t)
+	ts.traces.Stride = 5
+	writeTraceStrides(t, ts.traces.Dir, 5, append(append([]realTrace(nil), blocks[:3]...), otherHistory(blocks[3:])...))
+	stoppedAt(t, ts, 5, blocks[2].id.ID)
+}
+
+func TestTraceIngestionLinksCleanStrides(t *testing.T) {
+	blocks := realTraces(t)
+	ts := newTraceStore(t)
+	ts.traces.Stride = 5
+	writeTraceStrides(t, ts.traces.Dir, 5, blocks)
+	if head, err := ts.ingest(t, 11); err != nil || head != 11 {
+		t.Fatalf("ingestion: head %d, err %v", head, err)
+	}
+}
+
+// stoppedAt requires ingestion from an empty store to stop at block brk, which follows the other history's block instead of want, with every block before it committed.
+func stoppedAt(t *testing.T, ts traceStore, brk uint32, want [32]byte) {
+	t.Helper()
+	follows := want
+	follows[31] ^= 0xff
+	head, err := ts.ingest(t, 11)
+	var ie *traceIdentityError
+	if !errors.As(err, &ie) || ie.block != brk || ie.inStore || ie.want != want || ie.follows != follows {
+		t.Fatalf("ingestion err %v, want a break at block %d following %x instead of %x", err, brk, follows, want)
+	}
+	if msg := err.Error(); !strings.Contains(msg, ts.traces.Dir) || !strings.Contains(msg, fmt.Sprintf("nothing from block %d on was appended", brk)) {
+		t.Fatalf("error %q does not name the trace directory and the outcome", msg)
+	}
+	if head != brk-1 {
+		t.Fatalf("committed head %d, want %d", head, brk-1)
+	}
+	if again, err := ts.ingest(t, 11); !errors.As(err, &ie) || ie.block != brk || again != brk-1 {
+		t.Fatalf("resumed ingestion: head %d, err %v, want the same break at block %d", again, err, brk)
+	}
 }
