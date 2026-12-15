@@ -22,6 +22,15 @@ func loadConfig(args []string) (*internal.Config, error) {
 			return nil, fmt.Errorf("ignored-actions entry %q uses an unsupported account filter", entry)
 		}
 	}
+	if cfg.MemTableSizeMB > 0 && cfg.MemTableSizeMB < 64 {
+		return nil, fmt.Errorf("invalid value for memtable-size-mb: %d (must be 0 or from 64 to 2048)", cfg.MemTableSizeMB)
+	}
+	if cfg.MemTableStopThreshold > 0 && cfg.MemTableStopThreshold < 4 {
+		return nil, fmt.Errorf("invalid value for memtable-stop-threshold: %d (must be 0 or at least 4)", cfg.MemTableStopThreshold)
+	}
+	if _, err := config.ParseDurationOrSeconds("log-interval", cfg.LogInterval); err != nil {
+		return nil, err
+	}
 	return cfg, nil
 }
 

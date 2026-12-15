@@ -21,21 +21,21 @@ type Config struct {
 	ReadOnly      bool   `name:"read-only" help:"Run in read-only mode (no indexing)"`
 
 	// Streaming
-	StreamMaxClients        int `name:"stream-max-clients" default:"100" help:"Maximum concurrent streaming clients"`
-	StreamHeartbeatInterval int `name:"stream-heartbeat" default:"30" help:"Streaming heartbeat interval in seconds"`
-	StreamMaxCatchups       int `name:"stream-max-catchups" default:"4" help:"Maximum concurrent catch-up phases (0 = unlimited)"`
+	StreamMaxClients        int `name:"stream-max-clients" default:"100" min:"1" help:"Maximum concurrent streaming clients"`
+	StreamHeartbeatInterval int `name:"stream-heartbeat" default:"30" min:"1" max:"59" help:"Streaming heartbeat interval in seconds"`
+	StreamMaxCatchups       int `name:"stream-max-catchups" default:"4" min:"0" help:"Maximum concurrent catch-up phases (0 = unlimited)"`
 
 	// Performance tuning
-	BlockCacheSizeMB      int64 `name:"block-cache-size-mb" default:"2048" help:"Cache size in MB for parsed block data. 0 to disable."`
+	BlockCacheSizeMB      int64 `name:"block-cache-size-mb" default:"2048" min:"0" help:"Cache size in MB for parsed block data. 0 to disable."`
 	BlockIndexCache       bool  `name:"blockindex-cache" default:"true" help:"Cache block index in memory for faster lookups. false to disable."`
-	LRUCacheSlices        int   `name:"lru-cache-slices" default:"20" help:"Number of slice mmap handles to keep open"`
-	Compactors            int   `default:"4" help:"Number of concurrent Pebble compaction threads"`
-	PebbleCacheSizeMB     int64 `name:"pebble-cache-size-mb" default:"2048" help:"Pebble block cache size in MB for index reads"`
-	GOGC                  int   `name:"gogc" default:"20" help:"Go GC target percentage. Lower = more frequent GC, more CPU for less memory usage."`
-	SyncMemoryGB          int   `name:"sync-memory-gb" default:"8" help:"RAM budget for bulk sync in GB. Higher values = fewer disk writes = less GC pressure."`
-	MemTableSizeMB        int   `name:"memtable-size-mb" default:"0" help:"Pebble memtable size in MB. 0 = auto (sync-memory-gb / 4). Smaller = smoother flushes."`
-	MemTableStopThreshold int   `name:"memtable-stop-threshold" default:"0" help:"Max memtables before write stall. 0 = auto (sync-memory-gb * 1024 / memtable-size)."`
-	Workers               int   `default:"16" help:"Parallel workers for query processing"`
+	LRUCacheSlices        int   `name:"lru-cache-slices" default:"20" min:"0" help:"Number of slice mmap handles to keep open; 0 keeps every handle open"`
+	Compactors            int   `default:"4" min:"1" help:"Number of concurrent Pebble compaction threads"`
+	PebbleCacheSizeMB     int64 `name:"pebble-cache-size-mb" default:"2048" min:"64" help:"Pebble block cache size in MB for index reads"`
+	GOGC                  int   `name:"gogc" default:"20" min:"0" help:"Go GC target percentage. Lower = more frequent GC, more CPU for less memory usage. 0 leaves Go's own setting (the GOGC environment variable, or 100)."`
+	SyncMemoryGB          int   `name:"sync-memory-gb" default:"8" min:"1" help:"RAM budget for bulk sync in GB. Higher values = fewer disk writes = less GC pressure."`
+	MemTableSizeMB        int   `name:"memtable-size-mb" default:"0" min:"0" max:"2048" help:"Pebble memtable size in MB, 0 or 64 to 2048. 0 = 256. Smaller = smoother flushes."`
+	MemTableStopThreshold int   `name:"memtable-stop-threshold" default:"0" min:"0" help:"Max memtables before write stall, 0 or at least 4. 0 = auto (sync-memory-gb * 1024 / memtable-size, at least 4)."`
+	Workers               int   `default:"16" min:"1" help:"Parallel workers for query processing"`
 
 	// Data processing
 	IgnoredActions  []string `name:"ignored-actions" help:"Actions to ignore during sync (format: contract::action, e.g. eosio::onblock)"`
@@ -46,10 +46,10 @@ type Config struct {
 	Debug           bool     `help:"Enable debug logging (all categories)"`
 	DebugEndpoints  bool     `name:"debug-endpoints" help:"Enable debug API endpoints (/debug/*)"`
 	LogFilter       []string `name:"log-filter" default:"startup,sync,http,pebble" help:"Log category filter (comma-separated)"`
-	LogInterval     string   `name:"log-interval" default:"3" help:"Sync progress log interval (0 for every block). Supports duration syntax (500ms, 1s)."`
+	LogInterval     string   `name:"log-interval" default:"3" help:"Sync progress log interval in seconds, or a duration (500ms, 1s); 0 logs every block"`
 	PprofPort       string   `name:"pprof-port" help:"Port for pprof debugging endpoint"`
 	Profile         bool     `help:"Enable periodic CPU profiling"`
-	ProfileInterval int      `name:"profile-interval" default:"60" help:"Profile logging interval in seconds"`
+	ProfileInterval int      `name:"profile-interval" default:"60" min:"1" help:"Profile logging interval in seconds"`
 	QueryTrace      bool     `name:"query-trace" help:"Enable query tracing to log index performance per request"`
 	Timing          bool     `help:"Enable detailed timing output during sync"`
 	LogFile         string   `name:"log-file" help:"Log output file path (logs to both stdout and file when set)"`
