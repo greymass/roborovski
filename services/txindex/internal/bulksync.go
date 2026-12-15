@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/greymass/roborovski/libraries/corereader"
 	"github.com/greymass/roborovski/libraries/logger"
@@ -42,9 +43,12 @@ type BulkIndexer struct {
 	timing *BulkSyncTiming
 }
 
+func bulkBufferEntries(totalMB int) int {
+	return totalMB * 1024 * 1024 / 2 / int(unsafe.Sizeof(WALEntry{}))
+}
+
 func NewBulkIndexer(idx *TrxIndex, reader corereader.Reader, config *Config) *BulkIndexer {
-	entriesPerMB := (1024 * 1024) / WALEntrySize
-	bufferLimit := config.BulkBufferMB * entriesPerMB
+	bufferLimit := bulkBufferEntries(config.BulkBufferMB)
 
 	var sliceReader *corereader.SliceReader
 	if unwrapper, ok := reader.(interface {

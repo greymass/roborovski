@@ -2,6 +2,7 @@ package internal
 
 import (
 	"testing"
+	"unsafe"
 
 	"github.com/greymass/roborovski/libraries/corereader"
 )
@@ -46,5 +47,22 @@ func TestBulkTimingReporter(t *testing.T) {
 				t.Fatalf("reporter ran and stopped = %v, want %v", stopped, tc.timing)
 			}
 		})
+	}
+}
+
+func TestBulkBufferEntries_SplitsTotalMemoryAcrossBothBuffers(t *testing.T) {
+	for _, tc := range []struct {
+		mb   int
+		want int
+	}{
+		{3072, 134217728},
+		{1, 43690},
+	} {
+		if got := bulkBufferEntries(tc.mb); got != tc.want {
+			t.Errorf("bulkBufferEntries(%d) = %d, want %d", tc.mb, got, tc.want)
+		}
+		if mem := 2 * bulkBufferEntries(tc.mb) * int(unsafe.Sizeof(WALEntry{})); mem > tc.mb*1024*1024 {
+			t.Errorf("bulk-buffer-mb %d allocates %d bytes across both buffers", tc.mb, mem)
+		}
 	}
 }

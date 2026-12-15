@@ -9,7 +9,7 @@ import (
 type Config struct {
 	ABIPath          string   `name:"abi-source" help:"Path to the ABI cache; actions are decoded only when history-source is a local store with a manifest"`
 	BlockCacheMB     int      `name:"block-cache-size-mb" default:"2048" min:"0" help:"Block cache size in MB; 0 turns the cache off"`
-	BulkBufferMB     int      `name:"bulk-buffer-mb" default:"1024" min:"1" help:"Bulk buffer size in MB"`
+	BulkBufferMB     int      `name:"bulk-buffer-mb" default:"3072" min:"1" help:"Total memory in MB for the two bulk sync buffers, split evenly"`
 	Debug            bool     `help:"Enable debug logging (all categories)"`
 	GOGC             int      `name:"gogc" default:"100" min:"0" help:"Go GC target percentage; 0 leaves Go's own setting (the GOGC environment variable, or 100)"`
 	HistorySource    string   `name:"history-source" required:"true" help:"History source (local path, http://, http+unix://, or stream://)"`
