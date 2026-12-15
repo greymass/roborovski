@@ -42,8 +42,8 @@ func main() {
 	}
 
 	dataPath := flag.String("data-path", "", "Path to coreindex storage (required)")
-	workers := flag.Int("workers", 4, "Number of parallel workers")
-	batchSize := flag.Int("batch-size", 1000, "Blocks per batch when reading (higher = faster, more memory)")
+	workers := flag.Int("workers", 4, "Number of parallel workers (at least 1)")
+	batchSize := flag.Int("batch-size", 1000, "Blocks per batch when reading (higher = faster, more memory) (at least 1)")
 	full := flag.Bool("full", false, "Enable full data validation (decompress + parse blocks)")
 	checkOnblock := flag.Bool("check-onblock", false, "Check each block contains an eosio::onblock action")
 	maxBlocks := flag.Int("max-blocks", 0, "Maximum number of blocks to verify (0 = all)")
@@ -63,6 +63,11 @@ func main() {
 	if *dataPath == "" {
 		fmt.Fprintf(os.Stderr, "Error: --data-path is required\n\n")
 		flag.Usage()
+		os.Exit(1)
+	}
+
+	if err := validateOptions(*workers, *batchSize, *maxBlocks); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -146,14 +151,18 @@ func runLiveProbe(args []string) int {
 	fs.StringVar(&cfg.StreamAddress, "stream-address", "", "coreindex corestream address, host:port or a .sock path")
 	fs.StringVar(&cfg.RecordsPath, "records", "", "Write one JSON record per block per path to this file")
 	fs.DurationVar(&cfg.Duration, "duration", 0, "Stop after this long (0 = until interrupted)")
-	fs.DurationVar(&cfg.PollInterval, "poll-interval", 50*time.Millisecond, "Polling interval for the writer ring and the polled paths")
-	fs.DurationVar(&cfg.LateAfter, "late-after", time.Second, "Latency above which a block is late")
-	fs.DurationVar(&cfg.MissingAfter, "missing-after", 60*time.Second, "Time after notification at which an unseen block is missing")
-	fs.DurationVar(&cfg.BehindAfter, "behind-after", 5*time.Second, "nodeos head lag above which a block is counted as behind")
-	fs.DurationVar(&cfg.RestartGrace, "restart-grace", 10*time.Minute, "Window after a restart whose blocks are counted separately")
-	fs.IntVar(&cfg.MinObservations, "min-observations", 100, "Eligible steady blocks a path needs before the run can qualify it")
+	fs.DurationVar(&cfg.PollInterval, "poll-interval", 50*time.Millisecond, "Polling interval for the writer ring and the polled paths (at least 1ms)")
+	fs.DurationVar(&cfg.LateAfter, "late-after", time.Second, "Latency above which a block is late (at least 1ms)")
+	fs.DurationVar(&cfg.MissingAfter, "missing-after", 60*time.Second, "Time after notification at which an unseen block is missing (at least 1ms)")
+	fs.DurationVar(&cfg.BehindAfter, "behind-after", 5*time.Second, "nodeos head lag above which a block is counted as behind (at least 1ms)")
+	fs.DurationVar(&cfg.RestartGrace, "restart-grace", 10*time.Minute, "Window after a restart whose blocks are counted separately (0 = none after the restart; the outage itself still counts)")
+	fs.IntVar(&cfg.MinObservations, "min-observations", 100, "Eligible steady blocks a path needs before the run can qualify it (at least 1)")
 	fs.BoolVar(&cfg.OutputJSON, "output-json", false, "Print the report as JSON")
 	fs.Parse(args)
+	if err := validateProbeOptions(cfg.Duration, cfg.PollInterval, cfg.LateAfter, cfg.MissingAfter, cfg.BehindAfter, cfg.RestartGrace, cfg.MinObservations); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		return 1
+	}
 
 	if cfg.OutputJSON {
 		logger.SetMinLevel(logger.LevelFatal)
