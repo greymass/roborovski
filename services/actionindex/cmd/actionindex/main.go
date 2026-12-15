@@ -588,8 +588,6 @@ func logABIState(path string) func(abicache.VerifiedState, string) {
 		switch state {
 		case abicache.Served:
 			logger.Printf("startup", "ABI cache %s: decoding actions, %s", path, detail)
-		case abicache.ServedUnverified:
-			logger.Printf("warning", "ABI cache %s: decoding actions unverified: %s", path, detail)
 		default:
 			logger.Printf("warning", "ABI cache %s not served, actions are returned undecoded: %s", path, detail)
 		}

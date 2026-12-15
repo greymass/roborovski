@@ -15,15 +15,12 @@ type VerifiedState int
 const (
 	NotServed VerifiedState = iota
 	Served
-	ServedUnverified
 )
 
 func (s VerifiedState) String() string {
 	switch s {
 	case Served:
 		return "ready"
-	case ServedUnverified:
-		return "unverified"
 	default:
 		return "not_ready"
 	}
@@ -31,13 +28,15 @@ func (s VerifiedState) String() string {
 
 var ErrNotConfigured = errors.New("no ABI cache is configured")
 
+var ErrUnverifiable = errors.New("decoding needs a local history source with a manifest")
+
 type verifiedStatus struct {
 	state VerifiedState
 	err   error
 	note  string
 }
 
-// Verified serves the ABI cache only while it is bound to the local store under coreRoot and holds what its published view commits; with no manifest to check against it serves the cache unverified.
+// Verified serves the ABI cache only while it is bound to the local store under coreRoot and holds what its published view commits.
 type Verified struct {
 	coreRoot string
 	abiRoot  string
@@ -104,11 +103,11 @@ func (v *Verified) Poll() {
 	defer v.pollMu.Unlock()
 
 	if v.coreRoot == "" {
-		v.serve(ServedUnverified, "the history source is not a local store, so the ABI cache cannot be checked against it")
+		v.fail(fmt.Errorf("%w: the history source is not a local store, so the ABI cache cannot be checked against it", ErrUnverifiable))
 		return
 	}
 	if !coremanifest.HasManifest(v.coreRoot) {
-		v.serve(ServedUnverified, fmt.Sprintf("%s has no manifest, so the ABI cache cannot be checked against it", v.coreRoot))
+		v.fail(fmt.Errorf("%w: %s has no manifest, so the ABI cache cannot be checked against it", ErrUnverifiable, v.coreRoot))
 		return
 	}
 	m, err := coremanifest.ReadPublished(v.coreRoot)

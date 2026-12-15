@@ -89,3 +89,16 @@ func TestGetActionsExplicitDecodeWithoutCache(t *testing.T) {
 		t.Fatalf("status %d body %s; want 400 not available", rec.Code, rec.Body)
 	}
 }
+
+func TestGetActionsExplicitDecodeWithUncheckableSource(t *testing.T) {
+	_, abi, _ := boundStore(t)
+	manifestless := t.TempDir()
+	for _, core := range []string{"", manifestless} {
+		abis := abicache.NewVerified(core, abi, nil)
+		rec := getActionsDecode(t, abis)
+		abis.Close()
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "local history source") {
+			t.Fatalf("core %q: status %d body %s; want 400 naming the local history source", core, rec.Code, rec.Body)
+		}
+	}
+}

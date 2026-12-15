@@ -231,13 +231,22 @@ func TestVerifiedWithdrawsReplacedCache(t *testing.T) {
 	}
 }
 
-func TestVerifiedServesUnverifiedForStreamSource(t *testing.T) {
-	s := makeStore(t, t.TempDir(), 1, `{"v":"a"}`, `{"v":"b"}`)
-	v, _ := verify(t, "", s.abi)
-	expectServed(t, v, ServedUnverified, `{"v":"b"}`)
+func expectUnverifiable(t *testing.T, v *Verified, contains string) {
+	t.Helper()
+	expectRefused(t, v, contains)
+	if !errors.Is(v.Err(), ErrUnverifiable) {
+		t.Fatalf("error %q is not ErrUnverifiable", v.Err())
+	}
+}
 
-	missing, _ := verify(t, "", filepath.Join(t.TempDir(), "none"))
-	expectRefused(t, missing, "abis.dat")
+func TestVerifiedRefusesStreamSource(t *testing.T) {
+	s := makeStore(t, t.TempDir(), 1, `{"v":"a"}`, `{"v":"b"}`)
+	v, l := verify(t, "", s.abi)
+	expectUnverifiable(t, v, "not a local store")
+	v.Poll()
+	if len(l.states) != 1 || l.states[0] != NotServed {
+		t.Fatalf("reported %v; want one not_ready", l.states)
+	}
 }
 
 func TestVerifiedChecksOnceStoreGainsManifest(t *testing.T) {
@@ -247,7 +256,7 @@ func TestVerifiedChecksOnceStoreGainsManifest(t *testing.T) {
 	}
 	writeABIs(t, abi, `{"v":"a"}`)
 	v, _ := verify(t, core, abi)
-	expectServed(t, v, ServedUnverified, `{"v":"a"}`)
+	expectUnverifiable(t, v, "no manifest")
 
 	if err := coremanifest.WriteManifest(core, &coremanifest.Manifest{Epoch: 1, Head: 100, ABIIndexLen: 1}); err != nil {
 		t.Fatal(err)
@@ -257,6 +266,9 @@ func TestVerifiedChecksOnceStoreGainsManifest(t *testing.T) {
 	}
 	v.Poll()
 	expectRefused(t, v, "no binding")
+	if errors.Is(v.Err(), ErrUnverifiable) {
+		t.Fatal("a store with a manifest is checkable")
+	}
 }
 
 func TestVerifiedNilIsNotConfigured(t *testing.T) {

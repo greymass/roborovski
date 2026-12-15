@@ -2,7 +2,7 @@ package internal
 
 type Config struct {
 	// Storage paths
-	ABISource     string `name:"abi-source" help:"Path to ABI data directory"`
+	ABISource     string `name:"abi-source" help:"Path to the ABI cache; actions are decoded only when history-source is a local store with a manifest"`
 	HistorySource string `name:"history-source" required:"true" help:"Path to sliced history data (queries always read from here)"`
 	IndexStorage  string `name:"index-storage" default:"./actionindex.db" help:"Path to Pebble index database"`
 	SyncSource    string `name:"sync-source" help:"Optional sync source (stream:// or http://). If set, uses this for syncing while history-source is used for queries."`

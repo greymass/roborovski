@@ -7,7 +7,7 @@ import (
 )
 
 type Config struct {
-	ABIPath          string   `name:"abi-source" help:"Path to ABI data directory (for action decoding)"`
+	ABIPath          string   `name:"abi-source" help:"Path to the ABI cache; actions are decoded only when history-source is a local store with a manifest"`
 	BlockCacheMB     int      `name:"block-cache-size-mb" default:"2048" min:"0" help:"Block cache size in MB; 0 turns the cache off"`
 	BulkBufferMB     int      `name:"bulk-buffer-mb" default:"1024" min:"1" help:"Bulk buffer size in MB"`
 	Debug            bool     `help:"Enable debug logging (all categories)"`

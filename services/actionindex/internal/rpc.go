@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -33,6 +34,9 @@ func writeError(w http.ResponseWriter, message string, code int) {
 func decodeUnavailable(abis *abicache.Verified) (string, int) {
 	if abis == nil {
 		return "decode=true requested but ABI data is not available", http.StatusBadRequest
+	}
+	if err := abis.Err(); errors.Is(err, abicache.ErrUnverifiable) {
+		return fmt.Sprintf("decode=true requested but decoding is off: %v", err), http.StatusBadRequest
 	}
 	return fmt.Sprintf("decode=true requested but the ABI cache is not served: %v", abis.Err()), http.StatusServiceUnavailable
 }
