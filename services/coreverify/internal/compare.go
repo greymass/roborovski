@@ -529,9 +529,9 @@ func (c *Comparer) compareSlice(p slicePair, start, end uint32) {
 		if okB {
 			json.Unmarshal(jb, &ib)
 		}
-		if okA && okB && ia != ib && openTailInfo(ia, ib, end) {
+		if okA && okB && ia.Finalized != ib.Finalized && sliceInfoMatches(ia, ib) {
 			openTail = true
-		} else if okA != okB || ia != ib {
+		} else if okA != okB || !sliceInfoMatches(ia, ib) {
 			c.diff(DiffSlicesJSONMismatch, ValidationIssue{SliceNum: sliceNum, File: "slices.json", Message: fmt.Sprintf("store=%s compare=%s", ja, jb)})
 		}
 	}
@@ -650,12 +650,12 @@ func openTailHeader(ha, hb []byte, start, end uint32) bool {
 	return end >= start && end < start+per-1
 }
 
-func openTailInfo(ia, ib SliceInfo, end uint32) bool {
-	if !ia.Finalized || ib.Finalized || ib.EndBlock < end || ib.EndBlock >= ia.EndBlock || ib.GlobMax >= ia.GlobMax {
-		return false
+// sliceInfoMatches compares an open slice's entry on its fixed fields only, since readers take an open slice's bounds from blocks.index.
+func sliceInfoMatches(ia, ib SliceInfo) bool {
+	if ia.Finalized && ib.Finalized {
+		return ia == ib
 	}
-	ib.EndBlock, ib.Finalized, ib.GlobMax = ia.EndBlock, true, ia.GlobMax
-	return ia == ib
+	return ia.SliceNum == ib.SliceNum && ia.StartBlock == ib.StartBlock && ia.MaxBlock == ib.MaxBlock && ia.BlocksPerSlice == ib.BlocksPerSlice
 }
 
 func (c *Comparer) compareRun(sliceNum uint32, a, b *storeSlice, run []uint32) {
