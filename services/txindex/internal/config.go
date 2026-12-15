@@ -8,7 +8,7 @@ import (
 
 type Config struct {
 	ABIPath          string   `name:"abi-source" help:"Path to the ABI cache; actions are decoded only when history-source is a local store with a manifest"`
-	BlockCacheMB     int      `name:"block-cache-size-mb" default:"2048" min:"0" help:"Block cache size in MB; 0 turns the cache off"`
+	BlockCacheMB     int      `name:"block-cache-size-mb" default:"2048" min:"0" help:"Block cache size in MB, used only with a local history-source; 0 turns the cache off"`
 	BulkBufferMB     int      `name:"bulk-buffer-mb" default:"3072" min:"1" help:"Total memory in MB for the two bulk sync buffers, split evenly"`
 	Debug            bool     `help:"Enable debug logging (all categories)"`
 	GOGC             int      `name:"gogc" default:"100" min:"0" help:"Go GC target percentage; 0 leaves Go's own setting (the GOGC environment variable, or 100)"`
@@ -20,7 +20,7 @@ type Config struct {
 	LogFilter        []string `name:"log-filter" default:"startup,sync,http,timing,stats" help:"Log category filter (comma-separated)"`
 	LogFile          string   `name:"log-file" help:"Log output file path (logs to both stdout and file when set)"`
 	LogInterval      string   `name:"log-interval" default:"3" help:"Sync progress log interval in seconds, or a duration (500ms, 1s, 3s); 0 logs at every progress check"`
-	LRUCacheSlices   int      `name:"lru-cache-slices" default:"20" min:"0" help:"Number of slice mmap handles to keep open; 0 keeps every handle open"`
+	LRUCacheSlices   int      `name:"lru-cache-slices" default:"20" min:"0" help:"Number of slice mmap handles to keep open, used only with a local history-source; 0 keeps every handle open"`
 	MergeIntervalMin int      `name:"merge-interval" default:"60" min:"0" help:"Merge interval in minutes; 0 checks after every block"`
 	MergeThreshold   int      `name:"merge-threshold" default:"5000000" min:"1" help:"Merge threshold (number of transactions)"`
 	PprofPort        string   `name:"pprof-port" help:"Port for pprof debugging endpoint"`
@@ -28,7 +28,7 @@ type Config struct {
 	ProfileInterval  int      `name:"profile-interval" default:"60" min:"1" help:"Profile logging interval in seconds"`
 	QueryTrace       bool     `name:"query-trace" help:"Enable query tracing to log index performance per request"`
 	Timing           bool     `help:"Enable detailed timing output during sync"`
-	Workers          int      `default:"16" min:"1" help:"Number of worker threads"`
+	Workers          int      `default:"16" min:"1" help:"CPU thread cap (GOMAXPROCS), number of parallel sync workers and number of partition writers"`
 }
 
 func (c *Config) MergeInterval() time.Duration {

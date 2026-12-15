@@ -17,8 +17,8 @@ type Config struct {
 	HTTPSocket    string `name:"http-socket" default:"./actionindex.sock" help:"HTTP API Unix socket ('none' to disable)"`
 	MetricsListen string `name:"metrics-listen" default:"none" help:"Metrics endpoint address (e.g., 'localhost:9090' or '/path/to/metrics.sock')"`
 	StreamListen  string `name:"stream-listen" default:"none" help:"Streaming TCP address for WebSocket clients ('none' to disable)"`
-	StreamSocket  string `name:"stream-socket" default:"none" help:"Streaming TCP address for binary protocol clients ('none' to disable)"`
-	ReadOnly      bool   `name:"read-only" help:"Run in read-only mode (no indexing)"`
+	StreamSocket  string `name:"stream-socket" default:"none" help:"Streaming address for binary protocol clients: a path ending in .sock is a Unix socket, anything else a TCP address ('none' to disable)"`
+	ReadOnly      bool   `name:"read-only" help:"Serve queries without indexing; also turns both stream listeners off"`
 
 	// Streaming
 	StreamMaxClients        int `name:"stream-max-clients" default:"100" min:"1" help:"Maximum concurrent streaming clients across both stream listeners"`
@@ -26,19 +26,19 @@ type Config struct {
 	StreamMaxCatchups       int `name:"stream-max-catchups" default:"4" min:"0" help:"Maximum concurrent catch-up phases (0 = unlimited)"`
 
 	// Performance tuning
-	BlockCacheSizeMB      int64 `name:"block-cache-size-mb" default:"2048" min:"0" help:"Cache size in MB for parsed block data. 0 to disable."`
-	BlockIndexCache       bool  `name:"blockindex-cache" default:"true" help:"Cache block index in memory for faster lookups. false to disable."`
-	LRUCacheSlices        int   `name:"lru-cache-slices" default:"20" min:"0" help:"Number of slice mmap handles to keep open; 0 keeps every handle open"`
+	BlockCacheSizeMB      int64 `name:"block-cache-size-mb" default:"2048" min:"0" help:"Cache size in MB for parsed block data, used only with a local history-source; 0 turns the cache off"`
+	BlockIndexCache       bool  `name:"blockindex-cache" default:"true" help:"Keep the block index in memory and load and save it at <index-storage>/blockindex.cache, used only with a local history-source"`
+	LRUCacheSlices        int   `name:"lru-cache-slices" default:"20" min:"0" help:"Number of slice mmap handles to keep open, used only with a local history-source; 0 keeps every handle open"`
 	Compactors            int   `default:"4" min:"1" help:"Number of concurrent Pebble compaction threads"`
 	PebbleCacheSizeMB     int64 `name:"pebble-cache-size-mb" default:"2048" min:"64" help:"Pebble block cache size in MB for index reads"`
 	GOGC                  int   `name:"gogc" default:"20" min:"0" help:"Go GC target percentage. Lower = more frequent GC, more CPU for less memory usage. 0 leaves Go's own setting (the GOGC environment variable, or 100)."`
 	SyncMemoryGB          int   `name:"sync-memory-gb" default:"8" min:"1" help:"RAM budget for bulk sync in GB. Higher values = fewer disk writes = less GC pressure."`
-	MemTableSizeMB        int   `name:"memtable-size-mb" default:"0" min:"0" max:"2048" help:"Pebble memtable size in MB, 0 or 64 to 2048. 0 = 256. Smaller = smoother flushes."`
+	MemTableSizeMB        int   `name:"memtable-size-mb" default:"0" min:"0" max:"2048" help:"Pebble memtable size in MB, 0 or 64 to 2048; 0 uses 256. Smaller = smoother flushes."`
 	MemTableStopThreshold int   `name:"memtable-stop-threshold" default:"0" min:"0" help:"Max memtables before write stall, 0 or at least 4. 0 = auto (sync-memory-gb * 1024 / memtable-size, at least 4)."`
-	Workers               int   `default:"16" min:"1" help:"Parallel workers for query processing"`
+	Workers               int   `default:"16" min:"1" help:"CPU thread cap (GOMAXPROCS) and number of parallel sync workers"`
 
 	// Data processing
-	IgnoredActions  []string `name:"ignored-actions" help:"Actions to ignore during sync (format: contract::action, e.g. eosio::onblock)"`
+	IgnoredActions  []string `name:"ignored-actions" help:"Actions to skip during sync: contract::action, contract, contract::* or *::action (e.g. eosio::onblock)"`
 	FilterContracts []string `name:"filter-contracts" help:"Only index these contracts (allowlist). Empty = index all. Format: contract1,contract2"`
 	OmitNullFields  bool     `name:"omit-null-fields" default:"true" help:"Remove null fields from decoded action data"`
 
