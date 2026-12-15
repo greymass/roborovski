@@ -23,7 +23,7 @@ type Config struct {
 	LogSliceInterval int    `name:"log-slice-interval" default:"100" min:"0" help:"Log slice creation every N slices; 0 turns these lines off"`
 	StartBlock       int    `name:"start-block" default:"0" min:"0" help:"Start syncing from this block on an empty store; 0 starts from block 2"`
 	Zstd             bool   `help:"Enable zstd compression"`
-	ZstdLevel        int    `name:"zstd-level" default:"3" min:"1" max:"22" help:"Zstd compression level (1=fast, 3=balanced, 9=best)"`
+	ZstdLevel        int    `name:"zstd-level" default:"3" min:"1" max:"22" help:"Zstd compression level; release builds (no cgo) use four tiers: 1-2 fastest, 3-5 default, 6-9 better, 10 and above best; cgo builds use all 22 levels"`
 	Verify           bool   `help:"Rebuild all glob indexes and report invalid slices, then exit"`
 	PprofPort        string `name:"pprof-port" help:"Serve pprof on localhost at this port; empty or none disables it"`
 	Profile          bool   `help:"Enable periodic CPU profiling"`
@@ -60,7 +60,7 @@ type Config struct {
 
 	Preflight       bool   `help:"Check storage and the replacement writer's inputs without changing anything, print a JSON report, then exit"`
 	PreflightTarget string `name:"preflight-target" help:"Mode --preflight checks the store for: 'plugin' or 'trace_api'"`
-	SnapshotInfo    string `name:"snapshot-info" help:"JSON printed by 'spring-util snapshot info' for the snapshot the writer plugin starts from"`
+	SnapshotInfo    string `name:"snapshot-info" help:"Path to a file holding the JSON that 'spring-util snapshot info' prints for the snapshot the writer plugin starts from"`
 	Recover         bool   `help:"Take both writer locks, truncate core storage and the ABI cache to the manifest, then exit"`
 	ResetAfterBlock int    `name:"reset-after-block" default:"-1" min:"-1" help:"Remove every slice above block N, the last block of a slice, under a new manifest epoch, then exit; -1 resets nothing"`
 
