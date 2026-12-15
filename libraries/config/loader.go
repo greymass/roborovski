@@ -31,6 +31,8 @@ type fieldInfo struct {
 	defaultValue string
 	section      string
 	sections     string
+	minValue     string
+	maxValue     string
 }
 
 func Load(cfg interface{}, args []string) error {
@@ -95,7 +97,7 @@ func LoadWithOptions(cfg interface{}, args []string, opts *LoadOptions) error {
 		return err
 	}
 
-	return nil
+	return validateRanges(fields)
 }
 
 func parseStructTags(v reflect.Value, t reflect.Type) []fieldInfo {
@@ -126,6 +128,8 @@ func parseStructTags(v reflect.Value, t reflect.Type) []fieldInfo {
 		defaultValue := sf.Tag.Get("default")
 		section := sf.Tag.Get("section")
 		sections := sf.Tag.Get("sections")
+		minValue := sf.Tag.Get("min")
+		maxValue := sf.Tag.Get("max")
 
 		fields = append(fields, fieldInfo{
 			field:        fv,
@@ -137,6 +141,8 @@ func parseStructTags(v reflect.Value, t reflect.Type) []fieldInfo {
 			defaultValue: defaultValue,
 			section:      section,
 			sections:     sections,
+			minValue:     minValue,
+			maxValue:     maxValue,
 		})
 	}
 
@@ -155,6 +161,9 @@ func newFlagSet(fields []fieldInfo, configFlag string) (*flag.FlagSet, map[strin
 }
 
 func registerFlag(fs *flag.FlagSet, f fieldInfo, values map[string]interface{}) {
+	if r := f.rangeText(); r != "" {
+		f.help += " (" + r + ")"
+	}
 	switch f.fieldType.Kind() {
 	case reflect.String:
 		ptr := new(string)
@@ -549,4 +558,91 @@ func isZeroValue(v reflect.Value) bool {
 	default:
 		return v.IsZero()
 	}
+}
+
+func (f fieldInfo) rangeText() string {
+	switch {
+	case f.minValue != "" && f.maxValue != "":
+		return f.minValue + " to " + f.maxValue
+	case f.minValue != "":
+		return "at least " + f.minValue
+	case f.maxValue != "":
+		return "at most " + f.maxValue
+	}
+	return ""
+}
+
+func validateRanges(fields []fieldInfo) error {
+	for _, f := range fields {
+		if f.minValue == "" && f.maxValue == "" {
+			continue
+		}
+		below, err := outsideBound(f, f.minValue, -1)
+		if err != nil {
+			return err
+		}
+		above, err := outsideBound(f, f.maxValue, 1)
+		if err != nil {
+			return err
+		}
+		if below || above {
+			bound := f.rangeText()
+			if f.minValue != "" && f.maxValue != "" {
+				bound = "from " + bound
+			}
+			return fmt.Errorf("invalid value for %s: %s (must be %s)", f.name, formatValue(f), bound)
+		}
+	}
+	return nil
+}
+
+func outsideBound(f fieldInfo, bound string, direction int) (bool, error) {
+	if bound == "" {
+		return false, nil
+	}
+	var cmp int
+	switch f.fieldType.Kind() {
+	case reflect.Int, reflect.Int64:
+		var b int64
+		if f.fieldType == reflect.TypeOf(time.Duration(0)) {
+			d, err := time.ParseDuration(bound)
+			if err != nil {
+				return false, fmt.Errorf("invalid range bound %q for %s: %w", bound, f.name, err)
+			}
+			b = int64(d)
+		} else {
+			v, err := strconv.ParseInt(bound, 10, 64)
+			if err != nil {
+				return false, fmt.Errorf("invalid range bound %q for %s: %w", bound, f.name, err)
+			}
+			b = v
+		}
+		cmp = compareOrdered(f.field.Int(), b)
+	case reflect.Uint, reflect.Uint32:
+		b, err := strconv.ParseUint(bound, 10, 64)
+		if err != nil {
+			return false, fmt.Errorf("invalid range bound %q for %s: %w", bound, f.name, err)
+		}
+		cmp = compareOrdered(f.field.Uint(), b)
+	default:
+		return false, fmt.Errorf("range bound on non-numeric option %s", f.name)
+	}
+	return cmp == direction, nil
+}
+
+func compareOrdered[T int64 | uint64](a, b T) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}
+
+func formatValue(f fieldInfo) string {
+	if f.fieldType == reflect.TypeOf(time.Duration(0)) {
+		return time.Duration(f.field.Int()).String()
+	}
+	return fmt.Sprint(f.field.Interface())
 }

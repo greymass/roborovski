@@ -996,3 +996,108 @@ func TestLoad_EmptyFlagFailsRequired(t *testing.T) {
 		t.Fatalf("err = %v, want missing required name", err)
 	}
 }
+
+func TestLoad_RangeTags(t *testing.T) {
+	type Config struct {
+		Workers   int           `name:"workers" default:"16" min:"1"`
+		Heartbeat int           `name:"heartbeat" default:"30" min:"1" max:"59"`
+		Cache     int64         `name:"cache" default:"0" min:"0"`
+		Size      uint          `name:"size" default:"4" max:"8"`
+		Poll      time.Duration `name:"poll" default:"50ms" min:"1ms"`
+	}
+
+	cases := []struct {
+		args    []string
+		wantErr string
+	}{
+		{nil, ""},
+		{[]string{"--workers=1", "--heartbeat=59", "--size=8"}, ""},
+		{[]string{"--workers=0"}, "invalid value for workers: 0 (must be at least 1)"},
+		{[]string{"--workers=-3"}, "invalid value for workers: -3 (must be at least 1)"},
+		{[]string{"--heartbeat=0"}, "invalid value for heartbeat: 0 (must be from 1 to 59)"},
+		{[]string{"--heartbeat=60"}, "invalid value for heartbeat: 60 (must be from 1 to 59)"},
+		{[]string{"--cache=-1"}, "invalid value for cache: -1 (must be at least 0)"},
+		{[]string{"--size=9"}, "invalid value for size: 9 (must be at most 8)"},
+		{[]string{"--poll=0s"}, "invalid value for poll: 0s (must be at least 1ms)"},
+	}
+	for _, tc := range cases {
+		cfg := &Config{}
+		err := LoadWithOptions(cfg, tc.args, &LoadOptions{ConfigFlag: "config", SkipAutoConfig: true})
+		if tc.wantErr == "" {
+			if err != nil {
+				t.Errorf("%v: unexpected error %v", tc.args, err)
+			}
+			continue
+		}
+		if err == nil || err.Error() != tc.wantErr {
+			t.Errorf("%v: error = %v, want %q", tc.args, err, tc.wantErr)
+		}
+	}
+}
+
+func TestLoad_RangeTagsCheckINIAndDefaults(t *testing.T) {
+	dir := t.TempDir()
+	iniPath := filepath.Join(dir, "config.ini")
+	os.WriteFile(iniPath, []byte("workers = 0\n"), 0644)
+
+	type Config struct {
+		Workers int `name:"workers" default:"16" min:"1"`
+	}
+	err := LoadWithOptions(&Config{}, []string{"-config", iniPath}, &LoadOptions{ConfigFlag: "config", SkipAutoConfig: true})
+	if err == nil || !strings.Contains(err.Error(), "invalid value for workers: 0") {
+		t.Errorf("INI value: error = %v", err)
+	}
+
+	type BadDefault struct {
+		Workers int `name:"workers" default:"0" min:"1"`
+	}
+	err = LoadWithOptions(&BadDefault{}, nil, &LoadOptions{ConfigFlag: "config", SkipAutoConfig: true})
+	if err == nil || !strings.Contains(err.Error(), "invalid value for workers: 0") {
+		t.Errorf("default value: error = %v", err)
+	}
+}
+
+func TestLoad_RangeTagOnStringFails(t *testing.T) {
+	type Config struct {
+		Name string `name:"name" default:"x" min:"1"`
+	}
+	err := LoadWithOptions(&Config{}, nil, &LoadOptions{ConfigFlag: "config", SkipAutoConfig: true})
+	if err == nil || !strings.Contains(err.Error(), "non-numeric option name") {
+		t.Errorf("error = %v", err)
+	}
+}
+
+func TestFlagSet_HelpShowsRanges(t *testing.T) {
+	type Config struct {
+		Workers   int `name:"workers" default:"16" min:"1" help:"Workers"`
+		Heartbeat int `name:"heartbeat" default:"30" min:"1" max:"59" help:"Heartbeat"`
+		Size      int `name:"size" default:"4" max:"8" help:"Size"`
+		Plain     int `name:"plain" default:"2" help:"Plain"`
+	}
+	cfg := &Config{}
+	v := reflect.ValueOf(cfg).Elem()
+	fields := parseStructTags(v, v.Type())
+	if err := applyDefaults(fields); err != nil {
+		t.Fatal(err)
+	}
+	fs, _, _ := newFlagSet(fields, "config")
+
+	want := map[string]string{
+		"workers":   "Workers (at least 1)",
+		"heartbeat": "Heartbeat (1 to 59)",
+		"size":      "Size (at most 8)",
+		"plain":     "Plain",
+	}
+	for name, usage := range want {
+		if got := fs.Lookup(name).Usage; got != usage {
+			t.Errorf("%s usage = %q, want %q", name, got, usage)
+		}
+	}
+
+	var out strings.Builder
+	fs.SetOutput(&out)
+	fs.PrintDefaults()
+	if !strings.Contains(out.String(), "Heartbeat (1 to 59) (default 30)") {
+		t.Errorf("help output missing range beside default:\n%s", out.String())
+	}
+}
