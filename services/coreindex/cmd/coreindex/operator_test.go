@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/greymass/roborovski/libraries/abicache"
 	"github.com/greymass/roborovski/libraries/coremanifest"
@@ -204,5 +206,66 @@ func TestRebuildABIsRefused(t *testing.T) {
 		if _, err := os.Stat(coremanifest.LockPath(root)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("refusal created %s", coremanifest.LockPath(root))
 		}
+	}
+}
+
+func TestChainIDCheckedInEveryMode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the coreindex binary")
+	}
+	bin := filepath.Join(t.TempDir(), "coreindex")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	core, _ := crashedStore(t)
+	base := []string{"--index-storage", core, "--slice-size", "100"}
+	recorded := strings.Repeat("aa", 32)
+	other := strings.Repeat("bb", 32)
+
+	if out, code := run(t, bin, append(base, "--recover", "--chain-id", recorded)...); code != 0 {
+		t.Fatalf("recover with a chain ID on an unrecorded store exited %d: %s", code, out)
+	}
+	if b, _ := coremanifest.ReadBinding(core); b.ChainKnown() {
+		t.Fatal("recover recorded the chain ID")
+	}
+
+	id, err := coremanifest.ParseChainID(recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := publish.Open(publish.Config{CoreRoot: core, ABIRoot: filepath.Join(core, "abis"), SliceSpan: 100, HeadID: blockIDFromBlob, ChainID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pub.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	pub.Close()
+	m, _ := coremanifest.ReadManifest(core)
+
+	for _, args := range [][]string{
+		{"--recover"},
+		{"--reset-after-block", "200"},
+		{"--read-only", "--http-listen", "127.0.0.1:0", "--stream-listen", "none"},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		cmd := exec.CommandContext(ctx, bin, append(base, append(args, "--chain-id", other)...)...)
+		cmd.Dir = t.TempDir()
+		raw, err := cmd.CombinedOutput()
+		timedOut := ctx.Err() != nil
+		cancel()
+		out, code := string(raw), cmd.ProcessState.ExitCode()
+		if timedOut {
+			t.Fatalf("%v with another chain kept running: %s", args, out)
+		}
+		if err == nil || code == 0 || !strings.Contains(out, "configured chain is "+other) {
+			t.Fatalf("%v with another chain exited %d: %s", args, code, out)
+		}
+	}
+	if m2, _ := coremanifest.ReadManifest(core); *m2 != *m {
+		t.Fatal("a refused mode changed the manifest")
+	}
+	if out, code := run(t, bin, append(base, "--reset-after-block", "200", "--chain-id", recorded)...); code != 0 {
+		t.Fatalf("reset with the recorded chain exited %d: %s", code, out)
 	}
 }

@@ -688,3 +688,62 @@ func TestReadersSeeOnlyCommittedBlocks(t *testing.T) {
 		t.Fatalf("committed block 100 by global sequence: %d, %v", n, err)
 	}
 }
+
+func TestVerifyChainOnly(t *testing.T) {
+	core, abi := roots(t)
+	e := open(t, core, abi)
+	e.write(t, 2, 90)
+	e.commit(t)
+	e.close(t)
+
+	verify := func(chain [32]byte) Config {
+		return Config{CoreRoot: core, ABIRoot: abi, SliceSpan: span, HeadID: headID, ChainID: chain, VerifyChainOnly: true}
+	}
+	if _, _, err := Recover(verify([32]byte{5})); err != nil {
+		t.Fatalf("recover on a store with no recorded chain: %v", err)
+	}
+	if cb, ab := bindings(t, core, abi); cb.ChainKnown() || ab.ChainKnown() {
+		t.Fatal("a verify-only open recorded the chain ID")
+	}
+
+	p, err := Open(Config{CoreRoot: core, ABIRoot: abi, SliceSpan: span, HeadID: headID, ChainID: [32]byte{1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	p.Close()
+
+	if _, _, err := Recover(verify([32]byte{2})); !errors.Is(err, coremanifest.ErrBindingMismatch) {
+		t.Fatalf("recover accepted another chain: %v", err)
+	}
+	if _, err := Open(verify([32]byte{2})); !errors.Is(err, coremanifest.ErrBindingMismatch) {
+		t.Fatalf("verify-only open accepted another chain: %v", err)
+	}
+	if _, _, err := Recover(verify([32]byte{1})); err != nil {
+		t.Fatalf("recover refused the recorded chain: %v", err)
+	}
+
+	if err := CheckStoreChain(core, [32]byte{2}); !errors.Is(err, coremanifest.ErrBindingMismatch) {
+		t.Fatalf("CheckStoreChain accepted another chain: %v", err)
+	}
+	for _, chain := range [][32]byte{{1}, {}} {
+		if err := CheckStoreChain(core, chain); err != nil {
+			t.Fatalf("CheckStoreChain(%x): %v", chain, err)
+		}
+	}
+	if err := CheckStoreChain(t.TempDir(), [32]byte{2}); err != nil {
+		t.Fatalf("CheckStoreChain on a root with no binding: %v", err)
+	}
+}
+
+func TestVerifyChainOnlyLeavesNewBindingUnknown(t *testing.T) {
+	core, abi := roots(t)
+	if _, _, err := Recover(Config{CoreRoot: core, ABIRoot: abi, SliceSpan: span, HeadID: headID, ChainID: [32]byte{5}, VerifyChainOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	if cb, ab := bindings(t, core, abi); cb.ChainKnown() || ab.ChainKnown() {
+		t.Fatal("a verify-only open recorded the chain ID in a new binding")
+	}
+}

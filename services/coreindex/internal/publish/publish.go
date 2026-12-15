@@ -41,6 +41,8 @@ type Config struct {
 	ChainID   [32]byte // all zero when unknown
 	HeadID    func(block []byte) ([32]byte, error)
 	Erase     bool // remove all history under both roots after taking the locks
+
+	VerifyChainOnly bool // refuse a binding of another chain but never record ChainID
 }
 
 // Publisher owns both storage roots for the life of the process and publishes commits through the manifest.
@@ -137,10 +139,10 @@ func (p *Publisher) load() error {
 		if core.SliceSpan != p.cfg.SliceSpan {
 			return fmt.Errorf("store is bound to %d-block slices, configured span is %d", core.SliceSpan, p.cfg.SliceSpan)
 		}
-		if p.cfg.ChainID != ([32]byte{}) && core.ChainKnown() && core.ChainID != p.cfg.ChainID {
-			return fmt.Errorf("%w: store is bound to chain %x, configured chain is %x", coremanifest.ErrBindingMismatch, core.ChainID, p.cfg.ChainID)
+		if err := checkChain(core, p.cfg.ChainID); err != nil {
+			return err
 		}
-		if p.cfg.ChainID != ([32]byte{}) && !core.ChainKnown() {
+		if p.cfg.ChainID != ([32]byte{}) && !core.ChainKnown() && !p.cfg.VerifyChainOnly {
 			core.ChainID, abi.ChainID, rewrite = p.cfg.ChainID, p.cfg.ChainID, true
 		}
 	} else {
@@ -152,7 +154,10 @@ func (p *Publisher) load() error {
 		if err != nil {
 			return err
 		}
-		core = &coremanifest.Binding{Role: coremanifest.RoleCore, ChainID: p.cfg.ChainID, CoreUUID: coreUUID, ABIUUID: abiUUID, SliceSpan: p.cfg.SliceSpan}
+		core = &coremanifest.Binding{Role: coremanifest.RoleCore, CoreUUID: coreUUID, ABIUUID: abiUUID, SliceSpan: p.cfg.SliceSpan}
+		if !p.cfg.VerifyChainOnly {
+			core.ChainID = p.cfg.ChainID
+		}
 		pair := *core
 		pair.Role = coremanifest.RoleABI
 		abi = &pair
@@ -164,6 +169,22 @@ func (p *Publisher) load() error {
 	}
 	p.core, p.abi, p.manifest, p.adopt, p.rewriteBindings = core, abi, m, m == nil, rewrite
 	return nil
+}
+
+func checkChain(core *coremanifest.Binding, chain [32]byte) error {
+	if chain != ([32]byte{}) && core.ChainKnown() && core.ChainID != chain {
+		return fmt.Errorf("%w: store is bound to chain %x, configured chain is %x", coremanifest.ErrBindingMismatch, core.ChainID, chain)
+	}
+	return nil
+}
+
+// CheckStoreChain refuses a core root whose binding records a chain other than chain, without taking the writer lock.
+func CheckStoreChain(coreRoot string, chain [32]byte) error {
+	core, err := readBinding(coreRoot)
+	if err != nil || core == nil {
+		return err
+	}
+	return checkChain(core, chain)
 }
 
 func readBinding(root string) (*coremanifest.Binding, error) {

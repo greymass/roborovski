@@ -153,6 +153,9 @@ func operatorPublishConfig(cfg *Config) publish.Config {
 		ABIRoot:   cfg.abiRoot(),
 		SliceSpan: uint32(cfg.SliceSize),
 		HeadID:    blockIDFromBlob,
+		ChainID:   configuredChainID(cfg),
+
+		VerifyChainOnly: true,
 	}
 }
 

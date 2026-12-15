@@ -16,6 +16,7 @@ import (
 	"github.com/greymass/roborovski/libraries/logger"
 	"github.com/greymass/roborovski/libraries/server"
 	"github.com/greymass/roborovski/services/coreindex/internal/follower"
+	"github.com/greymass/roborovski/services/coreindex/internal/publish"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -50,6 +51,9 @@ func runFollower(cfg *Config, serverConfig *server.Config) {
 	}
 	if _, err := os.Stat(cfg.Path); err != nil {
 		logger.Fatal("Storage directory %s: %v", cfg.Path, err)
+	}
+	if err := publish.CheckStoreChain(cfg.Path, configuredChainID(cfg)); err != nil {
+		logger.Fatal("Cannot serve storage: %v", err)
 	}
 
 	logger.Println("startup", "Serving storage another process writes (--read-only):")
