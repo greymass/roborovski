@@ -21,7 +21,7 @@ func TestProfileStartup(t *testing.T) {
 	for _, interval := range []int{1, 2} {
 		t.Run(fmt.Sprint(interval), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.ini")
-			data := fmt.Sprintf("http-listen=none\nhttp-socket=none\nprofile=true\nprofile-interval=%d\nlog-filter=startup,profiler\n[route]\npath=/test\nbackend=http://localhost:1\n", interval)
+			data := fmt.Sprintf("http-listen=none\nhttp-socket=none\nprofile=true\nprofile-interval=%d\nlog-filter=startup\n[route]\npath=/test\nbackend=http://localhost:1\n", interval)
 			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 				t.Fatal(err)
 			}

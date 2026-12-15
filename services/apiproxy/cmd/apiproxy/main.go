@@ -45,6 +45,7 @@ func main() {
 	} else {
 		logger.SetCategoryFilter(cfg.LogFilter)
 	}
+	logger.EnableCategories(optionLogCategories(cfg)...)
 
 	if cfg.LogFile != "" {
 		if err := logger.SetLogFile(cfg.LogFile); err != nil {

@@ -136,3 +136,10 @@ func (c *Config) WriteTimeout() time.Duration {
 	}
 	return time.Duration(longest)*time.Second + writeTimeoutMargin
 }
+
+func optionLogCategories(cfg *Config) []string {
+	if cfg.Profile {
+		return []string{"profiler"}
+	}
+	return nil
+}

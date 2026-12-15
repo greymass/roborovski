@@ -48,7 +48,7 @@ var (
 	logCategories = []string{
 		"startup", "sync", "config", "store", "validation", "http", "stream", "shutdown", "download",
 		"debug", "debug-timing", "debug-glob", "debug-ordering", "debug-shutdown",
-		"debug-slice", "debug-trace", "debug-profiling", "debug-startup", "profiler", "slice",
+		"debug-slice", "debug-trace", "debug-startup", "profiler", "slice",
 	}
 )
 
@@ -1950,13 +1950,13 @@ func main() {
 	// Register all log categories for column alignment
 	logger.RegisterCategories(logCategories...)
 
-	// Configure logging based on config
 	if cfg.Debug {
 		logger.SetMinLevel(logger.LevelDebug)
-	}
-	if len(cfg.LogFilter) > 0 {
+		logger.SetCategoryFilter(nil)
+	} else {
 		logger.SetCategoryFilter(cfg.LogFilter)
 	}
+	logger.EnableCategories(optionLogCategories(cfg)...)
 	if cfg.LogFile != "" {
 		if err := logger.SetLogFile(cfg.LogFile); err != nil {
 			logger.Fatal("Failed to open log file %s: %v", cfg.LogFile, err)
@@ -2254,7 +2254,7 @@ func main() {
 	if cfg.Profile {
 		// Enable block profiling for pprof endpoint
 		profiler.EnableBlockProfiling()
-		logger.Println("debug-profiling", "Block profiling enabled (read /debug/pprof/block through --pprof-port)")
+		logger.Println("profiler", "Block profiling enabled (read /debug/pprof/block through --pprof-port)")
 
 		// Start periodic profiling
 		profiler.Start(profiler.Config{

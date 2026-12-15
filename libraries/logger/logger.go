@@ -14,6 +14,7 @@ type Logger struct {
 	minLevel       Level
 	categoryWidth  int
 	categoryFilter map[string]bool
+	enabled        map[string]bool
 }
 
 var (
@@ -116,7 +117,7 @@ func Warning(format string, v ...interface{}) {
 }
 
 func (l *Logger) shouldLog(category string) (bool, string) {
-	explicitlyAllowed := l.categoryFilter != nil && l.categoryFilter[category]
+	explicitlyAllowed := (l.categoryFilter != nil && l.categoryFilter[category]) || l.enabled[category]
 
 	if !explicitlyAllowed {
 		level := levelForCategory(category)
@@ -225,7 +226,27 @@ func (l *Logger) SetCategoryFilter(categories []string) {
 	}
 }
 
+func EnableCategories(categories ...string) {
+	defaultLogger.EnableCategories(categories...)
+}
+
+// EnableCategories prints these categories whatever the filter and level.
+func (l *Logger) EnableCategories(categories ...string) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	if l.enabled == nil {
+		l.enabled = make(map[string]bool)
+	}
+	for _, cat := range categories {
+		l.enabled[cat] = true
+	}
+}
+
 func (l *Logger) isCategoryAllowed(category string) bool {
+	if l.enabled[category] {
+		return true
+	}
 	if l.categoryFilter == nil {
 		return true
 	}

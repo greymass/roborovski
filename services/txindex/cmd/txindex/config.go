@@ -16,3 +16,17 @@ func loadConfig(args []string) (*internal.Config, error) {
 	}
 	return cfg, nil
 }
+
+func optionLogCategories(cfg *internal.Config) []string {
+	var cats []string
+	if cfg.Timing {
+		cats = append(cats, "debug-timing")
+	}
+	if cfg.QueryTrace {
+		cats = append(cats, "debug-query")
+	}
+	if cfg.Profile {
+		cats = append(cats, "profiler")
+	}
+	return cats
+}

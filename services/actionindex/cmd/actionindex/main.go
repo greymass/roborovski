@@ -53,19 +53,10 @@ func main() {
 	} else if cfg.Inspect || cfg.Compact || cfg.UpgradeDB {
 		logger.SetMinLevel(logger.LevelDebug)
 		logger.SetCategoryFilter([]string{"startup", "pebble", "debug-pebble"})
-	} else if cfg.Timing || cfg.QueryTrace {
-		logger.SetMinLevel(logger.LevelDebug)
-		filter := append([]string{}, cfg.LogFilter...)
-		if cfg.Timing {
-			filter = append(filter, "debug-timing", "debug-chunks")
-		}
-		if cfg.QueryTrace {
-			filter = append(filter, "debug-query", "debug-perf", "debug-stream", "stream")
-		}
-		logger.SetCategoryFilter(filter)
 	} else {
 		logger.SetCategoryFilter(cfg.LogFilter)
 	}
+	logger.EnableCategories(optionLogCategories(cfg)...)
 
 	if cfg.LogFile != "" {
 		if err := logger.SetLogFile(cfg.LogFile); err != nil {

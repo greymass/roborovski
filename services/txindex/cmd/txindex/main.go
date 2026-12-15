@@ -33,23 +33,14 @@ func main() {
 		logger.Fatal("Config error: %v", err)
 	}
 
-	logger.RegisterCategories("startup", "sync", "http", "debug", "timing", "debug-timing", "debug-query", "stats")
+	logger.RegisterCategories("startup", "sync", "http", "debug", "timing", "debug-timing", "debug-query", "stats", "profiler")
 	if cfg.Debug {
 		logger.SetCategoryFilter(nil)
 		logger.SetMinLevel(logger.LevelDebug)
-	} else if cfg.Timing || cfg.QueryTrace {
-		logger.SetMinLevel(logger.LevelDebug)
-		filter := append([]string{}, cfg.LogFilter...)
-		if cfg.Timing {
-			filter = append(filter, "debug-timing")
-		}
-		if cfg.QueryTrace {
-			filter = append(filter, "debug-query")
-		}
-		logger.SetCategoryFilter(filter)
 	} else {
 		logger.SetCategoryFilter(cfg.LogFilter)
 	}
+	logger.EnableCategories(optionLogCategories(cfg)...)
 
 	if cfg.LogFile != "" {
 		if err := logger.SetLogFile(cfg.LogFile); err != nil {

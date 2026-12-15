@@ -132,3 +132,17 @@ func loadConfig(args []string) (*Config, error) {
 	}
 	return cfg, nil
 }
+
+func optionLogCategories(cfg *Config) []string {
+	var cats []string
+	if cfg.Timing {
+		cats = append(cats, "debug-timing")
+	}
+	if cfg.Profile {
+		cats = append(cats, "profiler")
+	}
+	if cfg.LogSliceInterval > 0 {
+		cats = append(cats, "slice")
+	}
+	return cats
+}
