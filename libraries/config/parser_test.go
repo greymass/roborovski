@@ -487,3 +487,23 @@ func TestINIParser_StringSlice_WithWhitespace(t *testing.T) {
 		t.Errorf("items = %v, want %v (should trim empty entries)", items, want)
 	}
 }
+
+func TestParseDurationOrSeconds(t *testing.T) {
+	good := map[string]time.Duration{"3": 3 * time.Second, "0": 0, "500ms": 500 * time.Millisecond, "1.5": 1500 * time.Millisecond}
+	for in, want := range good {
+		got, err := ParseDurationOrSeconds("log-interval", in)
+		if err != nil || got != want {
+			t.Errorf("%q = %v, %v; want %v", in, got, err, want)
+		}
+	}
+	bad := map[string]string{
+		"soon": `invalid value for log-interval: "soon" (must be a duration such as 500ms or 3s, or a number of seconds)`,
+		"":     `invalid value for log-interval: "" (must be a duration such as 500ms or 3s, or a number of seconds)`,
+		"-1":   "invalid value for log-interval: -1 (must be at least 0)",
+	}
+	for in, want := range bad {
+		if _, err := ParseDurationOrSeconds("log-interval", in); err == nil || err.Error() != want {
+			t.Errorf("%q error = %v, want %q", in, err, want)
+		}
+	}
+}

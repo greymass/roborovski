@@ -164,3 +164,17 @@ func ParseBool(value string) bool {
 	value = strings.ToLower(value)
 	return value == "true" || value == "yes" || value == "1" || value == "on"
 }
+
+func ParseDurationOrSeconds(name, value string) (time.Duration, error) {
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		d, err = time.ParseDuration(value + "s")
+	}
+	if err != nil {
+		return 0, fmt.Errorf("invalid value for %s: %q (must be a duration such as 500ms or 3s, or a number of seconds)", name, value)
+	}
+	if d < 0 {
+		return 0, fmt.Errorf("invalid value for %s: %s (must be at least 0)", name, value)
+	}
+	return d, nil
+}
