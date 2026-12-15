@@ -225,6 +225,10 @@ func (sm *SliceManager) getActiveSliceWithHint(blockNumHint uint32) (*Slice, err
 	}
 
 	sm.activeSlice = slice
+	sm.updateSliceInfo(slice)
+	if err := sm.saveSliceInfos(); err != nil {
+		return nil, err
+	}
 	return slice, nil
 }
 
@@ -329,7 +333,6 @@ func (sm *SliceManager) RotateSlice() error {
 	// Queue hash computation in background (non-blocking)
 	sm.QueueHashComputation(slicePath)
 
-	// Update slice info
 	sm.updateSliceInfo(sm.activeSlice)
 
 	// Move to cache (it's now read-only)
@@ -345,6 +348,10 @@ func (sm *SliceManager) RotateSlice() error {
 	t3 = time.Now()
 
 	sm.activeSlice = newSlice
+	sm.updateSliceInfo(newSlice)
+	if err := sm.saveSliceInfos(); err != nil {
+		return fmt.Errorf("failed to save slices.json after rotating slice %d: %w", rotatedSliceNum, err)
+	}
 
 	// Save empty index files immediately so readers can detect the new slice
 	if err := newSlice.SaveIndices(); err != nil {
@@ -483,13 +490,12 @@ func (sm *SliceManager) loadOrCreateSlice(sliceNum uint32, forWriting bool) (*Sl
 			Finalized:      false,
 		}
 		sm.sliceInfos = append(sm.sliceInfos, info)
-		sm.saveSliceInfos()
 	}
 
 	return slice, nil
 }
 
-// updateSliceInfo updates the metadata for a slice, adding it if not present.
+// updateSliceInfo updates the in-memory metadata for a slice, adding it if not present.
 // This handles the case where a slice directory exists on disk (from a prior crash)
 // but wasn't added to sliceInfos during loadOrCreateSlice.
 func (sm *SliceManager) updateSliceInfo(slice *Slice) {
@@ -519,7 +525,6 @@ func (sm *SliceManager) updateSliceInfo(slice *Slice) {
 			return sm.sliceInfos[i].SliceNum < sm.sliceInfos[j].SliceNum
 		})
 	}
-	sm.saveSliceInfos()
 }
 
 // addToCache adds a slice to the LRU cache
@@ -559,7 +564,7 @@ func (sm *SliceManager) saveSliceInfos() error {
 		return err
 	}
 
-	return os.WriteFile(path, data, 0644)
+	return coremanifest.WriteFileAtomic(path, data)
 }
 
 // loadSliceInfos loads slice metadata from disk
@@ -648,7 +653,7 @@ func (sm *SliceManager) Sync() error {
 		sm.updateSliceInfo(sm.activeSlice)
 	}
 
-	return sm.saveSliceInfos()
+	return nil
 }
 
 // SaveActiveSliceIndices saves the active slice's block index to disk with fsync.

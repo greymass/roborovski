@@ -1,9 +1,12 @@
 package appendlog
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -715,5 +718,78 @@ func TestAppendBlockBatch_AcceptsContiguous(t *testing.T) {
 	}
 	if store.GetHead() != 4 {
 		t.Fatalf("expected head 4, got %d", store.GetHead())
+	}
+}
+
+func TestSliceStore_SlicesJSONWrittenOnlyAtSliceBoundaries(t *testing.T) {
+	tmpDir := t.TempDir()
+	store, err := NewSliceStore(tmpDir, SliceStoreOptions{BlocksPerSlice: 10, MaxCachedSlices: 3, BlockCacheSize: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(tmpDir, "slices.json")
+	readInfos := func() ([]byte, []SliceInfo) {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var infos []SliceInfo
+		if err := json.Unmarshal(data, &infos); err != nil {
+			t.Fatal(err)
+		}
+		return data, infos
+	}
+	appendRange := func(from, to uint32) {
+		t.Helper()
+		for i := from; i <= to; i++ {
+			if err := store.AppendBlock(i, []byte{byte(i)}, uint64(i*10), uint64(i*10+5), false); err != nil {
+				t.Fatalf("append block %d: %v", i, err)
+			}
+		}
+	}
+
+	appendRange(1, 3)
+	opened, infos := readInfos()
+	if len(infos) != 1 || infos[0].SliceNum != 0 || infos[0].Finalized {
+		t.Fatalf("after opening slice 0: %+v", infos)
+	}
+	for i := uint32(4); i <= 9; i++ {
+		appendRange(i, i)
+		if err := store.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Sync(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if flushed, _ := readInfos(); !bytes.Equal(flushed, opened) {
+		t.Fatalf("flushes rewrote slices.json:\nopened  %s\nflushed %s", opened, flushed)
+	}
+	if mem := store.GetSliceInfos(); mem[0].EndBlock != 9 || mem[0].GlobMax != 95 {
+		t.Fatalf("in-memory entry not kept current by flushes: %+v", mem[0])
+	}
+
+	appendRange(10, 12)
+	_, infos = readInfos()
+	if len(infos) != 2 || !infos[0].Finalized || infos[0].EndBlock != 10 || infos[1].SliceNum != 1 || infos[1].Finalized {
+		t.Fatalf("after rotating slice 0: %+v", infos)
+	}
+
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, infos = readInfos()
+	if infos[1].EndBlock != 12 || infos[1].GlobMax != 125 {
+		t.Fatalf("close did not save the open slice's entry: %+v", infos[1])
+	}
+	entries, err := os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".slices.json.tmp-") {
+			t.Fatalf("temporary file left behind: %s", e.Name())
+		}
 	}
 }
