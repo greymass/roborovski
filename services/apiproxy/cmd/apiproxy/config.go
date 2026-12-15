@@ -20,28 +20,28 @@ type RouteConfig struct {
 
 type Config struct {
 	Debug           bool     `name:"debug" help:"Enable debug logging (all categories)"`
-	GOGC            int      `name:"gogc" default:"100" help:"Go GC target percentage"`
+	GOGC            int      `name:"gogc" default:"100" min:"0" help:"Go GC target percentage; 0 leaves Go's own setting (the GOGC environment variable, or 100)"`
 	HTTPListen      string   `name:"http-listen" default:":8080" help:"HTTP API TCP address ('none' to disable)"`
 	HTTPSocket      string   `name:"http-socket" default:"./apiproxy.sock" help:"HTTP API Unix socket ('none' to disable)"`
 	MetricsListen   string   `name:"metrics-listen" default:"none" help:"Metrics endpoint address (e.g., 'localhost:9090' or '/path/to/metrics.sock')"`
 	LogFile         string   `name:"log-file" help:"Log output file path (logs to both stdout and file when set)"`
 	LogFilter       []string `name:"log-filter" default:"startup,http,proxy" help:"Log category filter (comma-separated)"`
 	Profile         bool     `name:"profile" help:"Enable periodic CPU profiling"`
-	ProfileInterval int      `name:"profile-interval" default:"60" help:"Profile logging interval in seconds"`
+	ProfileInterval int      `name:"profile-interval" default:"60" min:"1" help:"Profile logging interval in seconds"`
 	PprofPort       string   `name:"pprof-port" help:"Port for pprof debugging endpoint"`
-	Workers         int      `name:"workers" default:"16" help:"Number of worker threads"`
+	Workers         int      `name:"workers" default:"16" min:"1" help:"Number of worker threads"`
 
 	TrustedProxies      []string `name:"trusted-proxies" help:"Addresses or CIDRs of proxies whose client IP header is trusted ('cloudflare' adds Cloudflare's ranges)"`
 	ClientIPHeader      string   `name:"client-ip-header" default:"X-Forwarded-For" help:"Header a trusted proxy puts the client IP in"`
 	RequireTrustedProxy bool     `name:"require-trusted-proxy" help:"Answer 403 to TCP peers outside trusted-proxies"`
 
-	GlobalRateLimit       int `name:"global-rate-limit" default:"1000" help:"Requests per second one client may make across all routes (burst is twice this)"`
-	GlobalCacheDuration   int `name:"global-cache-duration" default:"1" help:"Global cache duration in seconds"`
-	GlobalTimeout         int `name:"global-timeout" default:"30" help:"Seconds a route's backend request may take, response body included, when the route sets no timeout"`
-	MaxConcurrentRequests int `name:"max-concurrent-requests" default:"10000" help:"Max concurrent requests"`
+	GlobalRateLimit       int `name:"global-rate-limit" default:"1000" min:"1" help:"Requests per second one client may make across all routes (burst is twice this)"`
+	GlobalCacheDuration   int `name:"global-cache-duration" default:"1" min:"0" help:"Global cache duration in seconds; 0 turns caching off for every route"`
+	GlobalTimeout         int `name:"global-timeout" default:"30" min:"1" help:"Seconds a route's backend request may take, response body included, when the route sets no timeout"`
+	MaxConcurrentRequests int `name:"max-concurrent-requests" default:"10000" min:"1" help:"Max concurrent requests"`
 
-	CircuitBreakerThreshold    int `name:"circuit-breaker-threshold" default:"5" help:"Consecutive backend failures that open the backend's circuit"`
-	CircuitBreakerOpenDuration int `name:"circuit-breaker-open-duration" default:"10" help:"Seconds a circuit stays open before health probes can close it"`
+	CircuitBreakerThreshold    int `name:"circuit-breaker-threshold" default:"5" min:"1" help:"Consecutive backend failures that open the backend's circuit"`
+	CircuitBreakerOpenDuration int `name:"circuit-breaker-open-duration" default:"10" min:"1" help:"Seconds a circuit stays open before health probes can close it"`
 
 	Routes []RouteConfig `sections:"route"`
 }
@@ -106,22 +106,6 @@ func (c *Config) Validate() error {
 	}
 	if c.RequireTrustedProxy && len(trusted) == 0 {
 		return fmt.Errorf("require-trusted-proxy needs at least one trusted-proxies entry")
-	}
-
-	if c.GlobalRateLimit <= 0 {
-		return fmt.Errorf("global-rate-limit must be > 0")
-	}
-	if c.GlobalTimeout <= 0 {
-		return fmt.Errorf("global-timeout must be > 0")
-	}
-	if c.MaxConcurrentRequests <= 0 {
-		return fmt.Errorf("max-concurrent-requests must be > 0")
-	}
-	if c.CircuitBreakerThreshold <= 0 {
-		return fmt.Errorf("circuit-breaker-threshold must be > 0")
-	}
-	if c.CircuitBreakerOpenDuration <= 0 {
-		return fmt.Errorf("circuit-breaker-open-duration must be > 0")
 	}
 
 	return nil

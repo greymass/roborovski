@@ -63,9 +63,7 @@ func main() {
 		debug.SetGCPercent(cfg.GOGC)
 	}
 
-	if cfg.Workers > 0 {
-		runtime.GOMAXPROCS(cfg.Workers)
-	}
+	runtime.GOMAXPROCS(cfg.Workers)
 
 	if cfg.Profile {
 		profiler.EnableBlockProfiling()
