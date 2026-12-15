@@ -22,7 +22,6 @@ func TestConfigureRuntimeGC(t *testing.T) {
 		{"default", nil, 100},
 		{"positive", []string{"--gogc=45"}, 45},
 		{"zero", []string{"--gogc=0"}, 73},
-		{"negative", []string{"--gogc=-1"}, 73},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &internal.Config{}

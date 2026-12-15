@@ -14,6 +14,9 @@ func loadConfig(args []string) (*internal.Config, error) {
 	}); err != nil {
 		return nil, err
 	}
+	if _, err := config.ParseDurationOrSeconds("log-interval", cfg.LogInterval); err != nil {
+		return nil, err
+	}
 	return cfg, nil
 }
 
