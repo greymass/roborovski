@@ -6,6 +6,28 @@ import (
 	"time"
 )
 
+type queryReaderSpy struct {
+	BaseReader
+	closed bool
+}
+
+func (r *queryReaderSpy) Close() error {
+	r.closed = true
+	return nil
+}
+
+func TestFailedStreamOpenPreservesQueryReader(t *testing.T) {
+	query := &queryReaderSpy{}
+	cfg := DefaultOpenConfig()
+	cfg.QueryReader = query
+	if _, err := Open("stream://missing-port", cfg); err == nil {
+		t.Fatal("expected a stream connection error")
+	}
+	if query.closed {
+		t.Fatal("connection attempt closed the query reader")
+	}
+}
+
 func TestIsRetriableError(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -21,6 +43,7 @@ func TestIsRetriableError(t *testing.T) {
 		{"no such host", errors.New("no such host"), true},
 		{"generic timeout", errors.New("timeout exceeded"), true},
 		{"block not found", errors.New("block not found"), true},
+		{"await next stream block", errors.New("failed to connect to stream: start block ahead of LIB"), true},
 		{"not found in slice", errors.New("not found in slice"), true},
 		{"block index too small", errors.New("block index too small"), true},
 		{"invalid request", errors.New("invalid request"), false},

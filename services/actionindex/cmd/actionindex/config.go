@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/greymass/roborovski/libraries/config"
+	"github.com/greymass/roborovski/libraries/corereader"
 	"github.com/greymass/roborovski/services/actionindex/internal"
 )
 
@@ -17,15 +18,8 @@ func loadConfig(args []string) (*internal.Config, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if strings.HasPrefix(cfg.HistorySource, "stream://") {
-		return nil, fmt.Errorf("use a local path or HTTP URL for --history-source and set --sync-source for stream:// URLs")
-	}
-	address, stream := strings.CutPrefix(cfg.SyncSource, "stream://")
-	if isHTTPSource(cfg.HistorySource) && (!stream || address == "") {
-		return nil, fmt.Errorf("set --sync-source=stream://host:port when --history-source is an HTTP URL")
-	}
-	if isHTTPSource(cfg.SyncSource) || (stream && address == "") {
-		return nil, fmt.Errorf("set --sync-source=stream://host:port or use a local slice directory for --sync-source")
+	if err := corereader.ValidateIndexSources(cfg.HistorySource, cfg.SyncSource, true); err != nil {
+		return nil, err
 	}
 	for _, entry := range cfg.IgnoredActions {
 		if strings.Contains(entry, "@") {
@@ -42,10 +36,6 @@ func loadConfig(args []string) (*internal.Config, error) {
 		return nil, err
 	}
 	return cfg, nil
-}
-
-func isHTTPSource(source string) bool {
-	return strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") || strings.HasPrefix(source, "http+unix://")
 }
 
 func optionLogCategories(cfg *internal.Config) []string {

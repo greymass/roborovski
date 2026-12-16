@@ -255,7 +255,7 @@ func main() {
 	var syncReader corereader.Reader
 	var queryReader corereader.Reader
 
-	if isHTTPSource(cfg.HistorySource) {
+	if corereader.IsHTTPSource(cfg.HistorySource) {
 		logger.Warning("history-source is an HTTP URL. This will be slower than a direct filesystem path.")
 	}
 

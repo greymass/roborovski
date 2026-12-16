@@ -27,6 +27,28 @@ func DefaultOpenConfig() OpenConfig {
 	}
 }
 
+func IsHTTPSource(source string) bool {
+	return strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") || strings.HasPrefix(source, "http+unix://")
+}
+
+func ValidateIndexSources(history, syncSource string, allowLocalSync bool) error {
+	http := IsHTTPSource(history)
+	if !http && strings.Contains(history, "://") {
+		return fmt.Errorf("use a local path or HTTP URL for --history-source and set --sync-source for stream:// URLs")
+	}
+	address, stream := strings.CutPrefix(syncSource, "stream://")
+	if stream && address != "" {
+		return nil
+	}
+	if http {
+		return fmt.Errorf("set --sync-source=stream://host:port when --history-source is an HTTP URL")
+	}
+	if syncSource != "" && (!allowLocalSync || strings.Contains(syncSource, "://")) {
+		return fmt.Errorf("set --sync-source=stream://host:port or omit --sync-source to sync from local history")
+	}
+	return nil
+}
+
 func Open(source string, cfg OpenConfig) (Reader, error) {
 	if source == "" {
 		return nil, fmt.Errorf("history source is required: set --history-source flag or history-source in config.ini (local path, http://, http+unix://, or stream:// URL)")
@@ -48,7 +70,11 @@ func Open(source string, cfg OpenConfig) (Reader, error) {
 	}
 
 	if strings.HasPrefix(source, "stream://") {
-		return openStream(source, cfg)
+		stream, err := OpenStream(source, cfg)
+		if err != nil {
+			return nil, err
+		}
+		return &streamSyncReader{stream: stream, currentBlock: cfg.StartBlock}, nil
 	}
 
 	return openLocal(source, cfg)
@@ -105,15 +131,18 @@ func openHTTP(address string, isUnixSocket bool, cfg OpenConfig) (Reader, error)
 	}, nil
 }
 
-func openStream(address string, cfg OpenConfig) (Reader, error) {
+func OpenStream(address string, cfg OpenConfig) (*StreamReader, error) {
 	addr := strings.TrimPrefix(address, "stream://")
+	if cfg.RetryTimeout == 0 {
+		cfg.RetryTimeout = DefaultOpenConfig().RetryTimeout
+	}
 
 	var streamReader *StreamReader
 	var err error
 
 	retryCfg := RetryConfig{Timeout: cfg.RetryTimeout, MaxDelay: 32 * time.Second}
 	err = RetryWithBackoff(retryCfg, "Stream", func() error {
-		streamReader, err = NewStreamReader(addr, cfg.QueryReader)
+		streamReader, err = NewStreamReader(addr, nil)
 		if err != nil {
 			return err
 		}
@@ -128,12 +157,10 @@ func openStream(address string, cfg OpenConfig) (Reader, error) {
 		return nil, fmt.Errorf("failed to connect to stream server: %w", err)
 	}
 
+	streamReader.queryReader = cfg.QueryReader
 	logger.Printf("config", "Connected to stream server: %s (starting at block %d)", address, cfg.StartBlock)
 
-	return &streamSyncReader{
-		stream:       streamReader,
-		currentBlock: cfg.StartBlock,
-	}, nil
+	return streamReader, nil
 }
 
 type syncReader struct {
