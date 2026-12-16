@@ -1,10 +1,15 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/greymass/roborovski/libraries/corereader"
 	"github.com/greymass/roborovski/libraries/server"
@@ -48,5 +53,42 @@ func TestFollowerGetInfoBeforeFirstManifest(t *testing.T) {
 	doHandleRPC(cfg, store, nil, rec, httptest.NewRequest("GET", "/abi/eosio", nil))
 	if rec.Code != 503 {
 		t.Fatalf("/abi status %d, want 503", rec.Code)
+	}
+}
+
+func TestFollowerProfile(t *testing.T) {
+	if root := os.Getenv("COREINDEX_TEST_PROFILE_STORE"); root != "" {
+		os.Args = []string{"coreindex", "--read-only", "--index-storage=" + root, "--http-listen=none", "--http-socket=none", "--stream-enabled=false", "--profile", "--profile-interval=1", "--log-filter=startup"}
+		main()
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestFollowerProfile$")
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), "COREINDEX_TEST_PROFILE_STORE="+cmd.Dir)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = cmd.Stdout
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	scanner := bufio.NewScanner(out)
+	var log strings.Builder
+	stopped := false
+	for scanner.Scan() {
+		line := scanner.Text()
+		log.WriteString(line + "\n")
+		if !stopped && strings.Contains(line, "File: coreindex") {
+			stopped = true
+			if err := cmd.Process.Signal(os.Interrupt); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if err := cmd.Wait(); err != nil || !stopped || !strings.Contains(log.String(), "Stopped periodic CPU profiling") {
+		t.Fatalf("follower profile: %v\n%s", err, log.String())
 	}
 }

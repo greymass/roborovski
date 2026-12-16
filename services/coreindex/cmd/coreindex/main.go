@@ -1998,6 +1998,15 @@ func main() {
 		logger.Fatal("%v", err)
 	}
 
+	if cfg.Profile {
+		profiler.EnableBlockProfiling()
+		profiler.Start(profiler.Config{
+			ServiceName: "coreindex",
+			Interval:    time.Duration(cfg.ProfileInterval) * time.Second,
+		})
+		defer profiler.Stop()
+	}
+
 	if cfg.ReadOnly {
 		runFollower(cfg, serverConfig)
 		return
@@ -2028,10 +2037,10 @@ func main() {
 
 	// HTTP API addresses
 	httpAddrs := []string{}
-	if cfg.HTTPListen != "" {
+	if cfg.HTTPListen != "" && cfg.HTTPListen != "none" {
 		httpAddrs = append(httpAddrs, cfg.HTTPListen)
 	}
-	if cfg.HTTPSocket != "" {
+	if cfg.HTTPSocket != "" && cfg.HTTPSocket != "none" {
 		httpAddrs = append(httpAddrs, cfg.HTTPSocket)
 	}
 	if len(httpAddrs) > 0 {
@@ -2043,10 +2052,10 @@ func main() {
 	// Streaming API addresses
 	if cfg.StreamEnabled {
 		streamAddrs := []string{}
-		if cfg.StreamListen != "" {
+		if cfg.StreamListen != "" && cfg.StreamListen != "none" {
 			streamAddrs = append(streamAddrs, cfg.StreamListen)
 		}
-		if cfg.StreamSocket != "" {
+		if cfg.StreamSocket != "" && cfg.StreamSocket != "none" {
 			streamAddrs = append(streamAddrs, cfg.StreamSocket)
 		}
 		if len(streamAddrs) > 0 {
@@ -2245,22 +2254,6 @@ func main() {
 		elapsed := time.Since(startTime)
 		logger.Printf("startup", "  ✓ Repair complete: %d glob entries in %.2fs", globCount, elapsed.Seconds())
 		os.Exit(0)
-	}
-
-	// Glob indices are now built incrementally during AppendBlock()
-	// No background builder needed - indices are always current
-
-	// Start periodic profiling and enable pprof endpoints if enabled
-	if cfg.Profile {
-		// Enable block profiling for pprof endpoint
-		profiler.EnableBlockProfiling()
-		logger.Println("profiler", "Block profiling enabled (read /debug/pprof/block through --pprof-port)")
-
-		// Start periodic profiling
-		profiler.Start(profiler.Config{
-			ServiceName: "coreindex",
-			Interval:    time.Duration(cfg.ProfileInterval) * time.Second,
-		})
 	}
 
 	// Smart validation: quick by default, full on crash or --verify flag
