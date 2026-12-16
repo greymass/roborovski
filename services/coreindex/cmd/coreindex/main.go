@@ -595,7 +595,10 @@ func isSliceError(err error) bool {
 
 // Sync blocks from trace files into append-only store
 // parent is the stored ID that block start must follow; nil when the store holds no block start-1.
-func syncFromTraceFiles(config *server.Config, traceConfig *tracereader.Config, workercount uint32, prefetchercount uint32, store appendlog.StoreInterface, abiWriter *abicache.Writer, commit func() error, start uint32, end uint32, parent *[32]byte, exit *bool, exitChan <-chan struct{}, broadcast BroadcastFunc, logInterval time.Duration) error {
+func syncFromTraceFiles(ctx context.Context, config *server.Config, traceConfig *tracereader.Config, workercount uint32, prefetchercount uint32, store appendlog.StoreInterface, abiWriter *abicache.Writer, commit func() error, start uint32, end uint32, parent *[32]byte, broadcast BroadcastFunc, logInterval time.Duration) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	stride := uint32(traceConfig.Stride)
 
 	// Calculate stride range
@@ -639,7 +642,7 @@ func syncFromTraceFiles(config *server.Config, traceConfig *tracereader.Config, 
 	}()
 
 	// Start workers (they now output complete strides)
-	go gophers(config, traceConfig, strideChan, workercount, prefetchercount, start, end, exit, exitChan)
+	go gophers(ctx, config, traceConfig, strideChan, workercount, prefetchercount, start, end)
 
 	// Process strides in order
 	startTime := time.Now()
@@ -751,7 +754,7 @@ func syncFromTraceFiles(config *server.Config, traceConfig *tracereader.Config, 
 			}
 		}
 		for _, entry := range ps.blocks {
-			if *exit {
+			if ctx.Err() != nil {
 				break
 			}
 			if ps.brk != nil && entry.BlockNum >= ps.brk.block {
@@ -852,7 +855,7 @@ func syncFromTraceFiles(config *server.Config, traceConfig *tracereader.Config, 
 
 	// Main loop: receive strides, reorder, write blocks
 mainLoop:
-	for !(*exit) && nextStrideNum <= endStride {
+	for ctx.Err() == nil && nextStrideNum <= endStride {
 		// Try to drain consecutive strides we already have
 		for {
 			ps, ok := pendingStrides[nextStrideNum]
@@ -868,7 +871,7 @@ mainLoop:
 				} else {
 					readErr = err
 				}
-				*exit = true
+				cancel()
 				break mainLoop
 			}
 
@@ -958,13 +961,13 @@ mainLoop:
 			pendingStrides[ps.strideNum] = ps
 			atomic.StoreInt64(&statsPendingBlocks, int64(len(pendingStrides)))
 
-		case <-exitChan:
+		case <-ctx.Done():
 			break mainLoop
 		}
 	}
 
 	// Process any remaining pending strides in order
-	for nextStrideNum <= endStride && !(*exit) && readErr == nil {
+	for nextStrideNum <= endStride && ctx.Err() == nil && readErr == nil {
 		ps, ok := pendingStrides[nextStrideNum]
 		if !ok {
 			// Stride not available yet - drain from channel
@@ -995,14 +998,14 @@ mainLoop:
 		nextStrideNum++
 	}
 
-	if *exit {
+	if ctx.Err() != nil {
 		logger.Printf("debug-shutdown", "Committing final batch (%d blocks)...", len(batch))
 	}
 	if err := commitNow(); err != nil {
 		logger.Error("Failed to commit: %v", err)
 		commitErr = err
 	}
-	if *exit {
+	if ctx.Err() != nil {
 		logger.Println("debug-shutdown", "Final sync complete")
 		lastWritten := nextBlock - 1
 		if nextBlock > start {
@@ -1012,12 +1015,12 @@ mainLoop:
 		}
 	}
 
-	if *exit {
+	if ctx.Err() != nil {
 		logger.Println("debug-shutdown", "Closing write queue...")
 	}
 	close(writeQueue)
 	writeWg.Wait()
-	if *exit {
+	if ctx.Err() != nil {
 		logger.Println("debug-shutdown", "Async writer finished")
 	}
 
@@ -1040,14 +1043,14 @@ type strideWork struct {
 // prefetchWorker reads strides from a work channel and sends results to output channel.
 // Multiple prefetch workers run in parallel, each grabbing the next available stride.
 // This keeps strides roughly in order since work is assigned sequentially.
-func prefetchWorker(prefetcherID uint32, traceConfig *tracereader.Config, workChan <-chan strideWork, outputChan chan<- *prefetchedStride, exit *bool, exitChan <-chan struct{}) {
+func prefetchWorker(ctx context.Context, prefetcherID uint32, traceConfig *tracereader.Config, workChan <-chan strideWork, outputChan chan<- *prefetchedStride) {
 	for {
 		select {
 		case work, ok := <-workChan:
 			if !ok {
 				return
 			}
-			if *exit {
+			if ctx.Err() != nil {
 				return
 			}
 
@@ -1066,7 +1069,7 @@ func prefetchWorker(prefetcherID uint32, traceConfig *tracereader.Config, workCh
 				atomic.StoreInt64(&prefetcherLastStrideNs[prefetcherID], readTimeNs)
 			}
 
-			if *exit {
+			if ctx.Err() != nil {
 				return
 			}
 
@@ -1079,11 +1082,11 @@ func prefetchWorker(prefetcherID uint32, traceConfig *tracereader.Config, workCh
 				rawBlocks:   rawBlocks,
 				err:         err,
 			}:
-			case <-exitChan:
+			case <-ctx.Done():
 				return
 			}
 
-		case <-exitChan:
+		case <-ctx.Done():
 			return
 		}
 	}
@@ -1091,7 +1094,7 @@ func prefetchWorker(prefetcherID uint32, traceConfig *tracereader.Config, workCh
 
 // Worker goroutines that process pre-read blocks (pure CPU work, no I/O blocking)
 // Output: processedStride containing all blocks in the stride, ready for sequential write
-func gophers(config *server.Config, traceConfig *tracereader.Config, strideChan chan *processedStride, workercount uint32, prefetchercount uint32, start uint32, end uint32, exit *bool, exitChan <-chan struct{}) {
+func gophers(ctx context.Context, config *server.Config, traceConfig *tracereader.Config, strideChan chan *processedStride, workercount uint32, prefetchercount uint32, start uint32, end uint32) {
 	var wg sync.WaitGroup
 
 	stride := traceConfig.Stride
@@ -1109,7 +1112,7 @@ func gophers(config *server.Config, traceConfig *tracereader.Config, strideChan 
 	// Start stride generator - feeds work to prefetchers sequentially
 	go func() {
 		defer close(workChan)
-		for strideNum := startStride; strideNum <= endStride && !(*exit); strideNum++ {
+		for strideNum := startStride; strideNum <= endStride && ctx.Err() == nil; strideNum++ {
 			strideStart := strideNum * stride
 			strideEnd := strideStart + stride - 1
 			if strideEnd > end {
@@ -1125,7 +1128,7 @@ func gophers(config *server.Config, traceConfig *tracereader.Config, strideChan 
 				strideStart: strideStart,
 				strideEnd:   strideEnd,
 			}:
-			case <-exitChan:
+			case <-ctx.Done():
 				return
 			}
 		}
@@ -1137,8 +1140,8 @@ func gophers(config *server.Config, traceConfig *tracereader.Config, strideChan 
 	for p := uint32(0); p < prefetchercount; p++ {
 		go func(id uint32) {
 			defer prefetchWg.Done()
-			prefetchWorker(id, traceConfig, workChan, sharedPrefetchChan, exit, exitChan)
-			if *exit {
+			prefetchWorker(ctx, id, traceConfig, workChan, sharedPrefetchChan)
+			if ctx.Err() != nil {
 				logger.Printf("debug-shutdown", "Prefetcher %d exiting", id)
 			}
 		}(p)
@@ -1147,11 +1150,11 @@ func gophers(config *server.Config, traceConfig *tracereader.Config, strideChan 
 	// Goroutine to close shared channel after all prefetchers are done
 	go func() {
 		prefetchWg.Wait()
-		if *exit {
+		if ctx.Err() != nil {
 			logger.Println("debug-shutdown", "All prefetchers done, closing shared prefetch channel...")
 		}
 		close(sharedPrefetchChan)
-		if *exit {
+		if ctx.Err() != nil {
 			logger.Println("debug-shutdown", "Shared prefetch channel closed")
 		}
 	}()
@@ -1162,7 +1165,7 @@ func gophers(config *server.Config, traceConfig *tracereader.Config, strideChan 
 	for i := uint32(0); i < workercount; i++ {
 		go func(i uint32) {
 			defer func() {
-				if *exit {
+				if ctx.Err() != nil {
 					logger.Printf("debug-shutdown", "Worker %d exiting", i)
 				}
 				wg.Done()
@@ -1183,7 +1186,7 @@ func gophers(config *server.Config, traceConfig *tracereader.Config, strideChan 
 				strideProcessStart := time.Now()
 
 				// Check exit immediately
-				if *exit {
+				if ctx.Err() != nil {
 					logger.Printf("debug-shutdown", "Worker %d stopping on exit signal...", i)
 					break
 				}
@@ -1197,7 +1200,7 @@ func gophers(config *server.Config, traceConfig *tracereader.Config, strideChan 
 						incompleteFrom: prefetched.strideStart,
 						readErr:        prefetched.err,
 					}:
-					case <-exitChan:
+					case <-ctx.Done():
 						return
 					}
 					continue
@@ -1245,7 +1248,7 @@ func gophers(config *server.Config, traceConfig *tracereader.Config, strideChan 
 
 				// Process all blocks in stride (pure CPU work)
 				for idx, blockNum := 0, strideStart; blockNum <= strideEnd; blockNum++ {
-					if *exit {
+					if ctx.Err() != nil {
 						exitRequested = true
 						break
 					}
@@ -1383,7 +1386,7 @@ func gophers(config *server.Config, traceConfig *tracereader.Config, strideChan 
 						brk:            brk,
 					}:
 						atomic.AddInt64(&totalChanSendNs, time.Since(t2).Nanoseconds())
-					case <-exitChan:
+					case <-ctx.Done():
 						return
 					}
 				}
@@ -1391,20 +1394,20 @@ func gophers(config *server.Config, traceConfig *tracereader.Config, strideChan 
 		}(i)
 	}
 
-	if *exit {
+	if ctx.Err() != nil {
 		logger.Println("debug-shutdown", "Waiting for all workers to finish...")
 	}
 	wg.Wait()
-	if *exit {
+	if ctx.Err() != nil {
 		logger.Println("debug-shutdown", "All workers finished")
 	}
 
 	// Close output channel
-	if *exit {
+	if ctx.Err() != nil {
 		logger.Println("debug-shutdown", "Closing stride output channel...")
 	}
 	close(strideChan)
-	if *exit {
+	if ctx.Err() != nil {
 		logger.Println("debug-shutdown", "Stride output channel closed")
 	}
 }
@@ -2323,7 +2326,6 @@ func main() {
 	}
 
 	// Set up signal handler and cancellation BEFORE downloads and trace sync
-	exit := false
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -2345,8 +2347,7 @@ func main() {
 			if shutdownRequests == 1 {
 				fmt.Fprintln(os.Stderr, "")
 				fmt.Fprintf(os.Stderr, "%s shutdown    Received %v signal, shutting down gracefully...\n", time.Now().Format("2006-01-02 15:04:05"), sig)
-				cancel() // Cancel context for downloads
-				exit = true
+				cancel()
 			} else {
 				fmt.Fprintf(os.Stderr, "%s shutdown    Received second interrupt - forcing immediate exit\n", time.Now().Format("2006-01-02 15:04:05"))
 				os.Exit(1)
@@ -2502,9 +2503,9 @@ func main() {
 		go func() {
 			ticker := time.NewTicker(30 * time.Second)
 			defer ticker.Stop()
-			for !exit {
+			for ctx.Err() == nil {
 				<-ticker.C
-				if !exit {
+				if ctx.Err() == nil {
 					streamServer.LogStats()
 				}
 			}
@@ -2531,9 +2532,9 @@ func main() {
 	go func() {
 		ticker := time.NewTicker(60 * time.Second)
 		defer ticker.Stop()
-		for !exit {
+		for ctx.Err() == nil {
 			<-ticker.C
-			if exit {
+			if ctx.Err() != nil {
 				return
 			}
 			currentCount := len(store.GetSliceInfos())
@@ -2547,7 +2548,7 @@ func main() {
 		}
 	}()
 
-	for !exit {
+	for ctx.Err() == nil {
 		// Sleep to maintain ~500ms loop interval (EOS block time)
 		// Add 50ms buffer to ensure GetInfo cache expires (cache TTL is 500ms)
 		// Always sleep at least 550ms to ensure cache expiry, even after long syncs
@@ -2590,7 +2591,7 @@ func main() {
 		}
 
 		// Catch up if behind
-		if syncTarget > myLIB && !exit {
+		if syncTarget > myLIB && ctx.Err() == nil {
 			blocksToSync := syncTarget - myLIB
 
 			if streamServer != nil && streamServer.IsLiveMode() && !liveSyncAnnounced {
@@ -2643,7 +2644,7 @@ func main() {
 			if err != nil {
 				logger.Fatal("%v", err)
 			}
-			syncErr := syncFromTraceFiles(serverConfig, traceConfig, uint32(cfg.Workers), uint32(cfg.Prefetchers), store, abiWriter, commit, myLIB+1, syncTarget, parent, &exit, ctx.Done(), broadcastFn, cfg.GetLogInterval())
+			syncErr := syncFromTraceFiles(ctx, serverConfig, traceConfig, uint32(cfg.Workers), uint32(cfg.Prefetchers), store, abiWriter, commit, myLIB+1, syncTarget, parent, broadcastFn, cfg.GetLogInterval())
 
 			switch e := syncErr.(type) {
 			case nil:
@@ -2673,7 +2674,7 @@ func main() {
 				logger.Fatal("Write failed: %v (restart recovers to committed block %d)", syncErr, publisher.Manifest().Head)
 			}
 
-			if exit {
+			if ctx.Err() != nil {
 				logger.Println("debug-shutdown", "Sync interrupted by exit signal")
 			}
 

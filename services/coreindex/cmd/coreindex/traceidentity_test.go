@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/greymass/roborovski/libraries/abicache"
@@ -186,8 +187,7 @@ func (ts traceStore) ingest(t *testing.T, end uint32) (uint32, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exit := false
-	syncErr := syncFromTraceFiles(&server.Config{PrintSyncEvery: 1000}, ts.traces, 1, 1, s, w, commit, start, end, parent, &exit, make(chan struct{}), nil, time.Hour)
+	syncErr := syncFromTraceFiles(t.Context(), &server.Config{PrintSyncEvery: 1000}, ts.traces, 1, 1, s, w, commit, start, end, parent, nil, time.Hour)
 	return pub.Manifest().Head, syncErr
 }
 
@@ -283,6 +283,22 @@ func TestTraceIngestionRefusesAnotherChain(t *testing.T) {
 		t.Fatalf("preflight %s: %+v", r.Result, c)
 	}
 	refused(t, ts, 6)
+}
+
+func TestTraceIngestionStopsWorkersOnRefusal(t *testing.T) {
+	blocks := realTraces(t)
+	ts := newTraceStore(t)
+	ts.seed(t, 6, func(n uint32) [32]byte { return blocks[n-2].id.ID })
+	blocks[5] = withParent(blocks[5], [32]byte{})
+	writeTraces(t, ts.traces.Dir, blocks)
+
+	synctest.Test(t, func(t *testing.T) {
+		head, err := ts.ingest(t, 20*ts.traces.Stride)
+		var identity *traceIdentityError
+		if !errors.As(err, &identity) || identity.block != 7 || head != 6 {
+			t.Fatalf("head %d, error %v, want refusal at block 7 with head 6", head, err)
+		}
+	})
 }
 
 func TestTraceIngestionRefusesInputChangedAfterPreflight(t *testing.T) {
