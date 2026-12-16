@@ -23,6 +23,7 @@ var (
 	ticker     *time.Ticker
 	stopChan   chan struct{}
 	mu         sync.Mutex
+	worker     sync.WaitGroup
 	isRunning  bool
 	currentCfg Config
 )
@@ -52,7 +53,7 @@ func Start(cfg Config) {
 
 	logger.Printf("profiler", "Starting periodic CPU profiling: every %v (profile duration: %v)", cfg.Interval, cfg.Interval)
 
-	go func() {
+	worker.Go(func() {
 		printCPUProfile(cfg.ServiceName, cfg.Interval, cfg.TopN)
 
 		for {
@@ -64,7 +65,7 @@ func Start(cfg Config) {
 				return
 			}
 		}
-	}()
+	})
 
 	isRunning = true
 }
@@ -86,6 +87,7 @@ func stopUnsafe() {
 	if stopChan != nil {
 		close(stopChan)
 	}
+	worker.Wait()
 
 	isRunning = false
 	logger.Printf("profiler", "Stopped periodic CPU profiling")

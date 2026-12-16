@@ -88,6 +88,18 @@ func TestStartAlreadyRunning(t *testing.T) {
 	mu.Unlock()
 }
 
+func TestRestartReleasesCPUProfiler(t *testing.T) {
+	Start(Config{ServiceName: "first", Interval: time.Hour})
+	Start(Config{ServiceName: "second", Interval: time.Hour})
+	Stop()
+
+	var buf bytes.Buffer
+	if err := pprof.StartCPUProfile(&buf); err != nil {
+		t.Fatalf("start CPU profile after restart and stop: %v", err)
+	}
+	pprof.StopCPUProfile()
+}
+
 func TestEnableBlockProfiling(t *testing.T) {
 	// EnableBlockProfiling no longer logs (services log their own messages)
 	// Just verify the function doesn't panic
