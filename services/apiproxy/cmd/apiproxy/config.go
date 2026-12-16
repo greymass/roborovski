@@ -13,9 +13,9 @@ type RouteConfig struct {
 	Path          string `name:"path"`
 	Suffix        string `name:"suffix"`
 	Backend       string `name:"backend"`
-	Timeout       int    `name:"timeout"`
-	RateLimit     int    `name:"rate-limit"`
-	CacheDuration int    `name:"cache-duration"`
+	Timeout       int    `name:"timeout" min:"1" max:"9223372031"`
+	RateLimit     int    `name:"rate-limit" min:"1" max:"4611686018427387903"`
+	CacheDuration int    `name:"cache-duration" max:"9223372036"`
 }
 
 type Config struct {
@@ -27,7 +27,7 @@ type Config struct {
 	LogFile         string   `name:"log-file" help:"Log output file path (logs to both stdout and file when set)"`
 	LogFilter       []string `name:"log-filter" default:"startup,http,proxy,circuit" help:"Comma-separated log categories. Include http for request lines and circuit for circuit breaker events."`
 	Profile         bool     `name:"profile" help:"Enable periodic CPU profiling"`
-	ProfileInterval int      `name:"profile-interval" default:"60" min:"1" help:"Profile logging interval in seconds"`
+	ProfileInterval int      `name:"profile-interval" default:"60" min:"1" max:"9223372036" help:"Profile logging interval in seconds"`
 	PprofPort       string   `name:"pprof-port" help:"Port for pprof debugging endpoint"`
 	Workers         int      `name:"workers" default:"16" min:"1" help:"Number of worker threads"`
 
@@ -35,13 +35,13 @@ type Config struct {
 	ClientIPHeader      string   `name:"client-ip-header" default:"X-Forwarded-For" help:"Header a trusted proxy puts the client IP in"`
 	RequireTrustedProxy bool     `name:"require-trusted-proxy" help:"Answer 403 to TCP peers outside trusted-proxies"`
 
-	GlobalRateLimit       int `name:"global-rate-limit" default:"1000" min:"1" help:"Requests per second one client may make across all routes (burst is twice this)"`
-	GlobalCacheDuration   int `name:"global-cache-duration" default:"1" min:"0" help:"Global cache duration in seconds; 0 turns caching off for every route"`
-	GlobalTimeout         int `name:"global-timeout" default:"30" min:"1" help:"Seconds a route's backend request may take, response body included, when the route sets no timeout"`
+	GlobalRateLimit       int `name:"global-rate-limit" default:"1000" min:"1" max:"4611686018427387903" help:"Requests per second one client may make across all routes (burst is twice this)"`
+	GlobalCacheDuration   int `name:"global-cache-duration" default:"1" min:"0" max:"9223372036" help:"Global cache duration in seconds; 0 turns caching off for every route"`
+	GlobalTimeout         int `name:"global-timeout" default:"30" min:"1" max:"9223372031" help:"Seconds a route's backend request may take, response body included, when the route sets no timeout"`
 	MaxConcurrentRequests int `name:"max-concurrent-requests" default:"10000" min:"1" help:"Max concurrent requests"`
 
 	CircuitBreakerThreshold    int `name:"circuit-breaker-threshold" default:"5" min:"1" help:"Consecutive backend failures that open the backend's circuit"`
-	CircuitBreakerOpenDuration int `name:"circuit-breaker-open-duration" default:"10" min:"1" help:"Seconds a circuit stays open before health probes can close it"`
+	CircuitBreakerOpenDuration int `name:"circuit-breaker-open-duration" default:"10" min:"1" max:"9223372036" help:"Seconds a circuit stays open before health probes can close it"`
 
 	Routes []RouteConfig `sections:"route"`
 }

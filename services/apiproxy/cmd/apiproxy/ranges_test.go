@@ -48,3 +48,16 @@ func TestConfigAcceptsDocumentedZeros(t *testing.T) {
 		t.Fatalf("route cache duration = %d, want 0", cfg.Routes[0].CacheDuration)
 	}
 }
+
+func TestRouteBoundsWhenSpecified(t *testing.T) {
+	for _, line := range []string{"timeout = 0", "rate-limit = 0", "timeout = 9223372032", "cache-duration = 9223372037", "rate-limit = 4611686018427387904"} {
+		_, err := loadConfig(writeConfig(t, rangesRoute+line))
+		if err == nil || !strings.Contains(err.Error(), strings.Fields(line)[0]) {
+			t.Errorf("%s: %v", line, err)
+		}
+	}
+	cfg, err := loadConfig(writeConfig(t, rangesRoute+"cache-duration = -1"))
+	if err != nil || cfg.Routes[0].Timeout != 30 || cfg.Routes[0].RateLimit != 0 || cfg.Routes[0].CacheDuration != -1 {
+		t.Fatalf("route defaults: %+v, %v", cfg, err)
+	}
+}
