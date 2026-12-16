@@ -497,6 +497,7 @@ func TestParseDurationOrSeconds(t *testing.T) {
 		}
 	}
 	bad := map[string]string{
+		"1m2":  `invalid value for log-interval: "1m2" (must be a duration such as 500ms or 3s, or a number of seconds)`,
 		"soon": `invalid value for log-interval: "soon" (must be a duration such as 500ms or 3s, or a number of seconds)`,
 		"":     `invalid value for log-interval: "" (must be a duration such as 500ms or 3s, or a number of seconds)`,
 		"-1":   "invalid value for log-interval: -1 (must be at least 0)",

@@ -91,7 +91,9 @@ func LoadWithOptions(cfg interface{}, args []string, opts *LoadOptions) error {
 		}
 	}
 
-	applyFlags(fields, flagValues, fs)
+	if err := applyFlags(fields, flagValues, fs); err != nil {
+		return err
+	}
 
 	if err := validateRequired(fields); err != nil {
 		return err
@@ -290,18 +292,21 @@ func parseINIFileWithSections(path string, fields map[string]*fieldInfo, section
 		value = strings.Trim(value, `"'`)
 
 		if currentSectionTarget.IsValid() && currentSectionFieldMap != nil {
-			kebabKey := toKebabCase(key)
-			if fieldIdx, ok := currentSectionFieldMap[kebabKey]; ok {
+			fieldIdx, ok := currentSectionFieldMap[toKebabCase(key)]
+			if !ok {
+				fieldIdx, ok = currentSectionFieldMap[key]
+			}
+			if ok {
 				field := currentSectionTarget.Field(fieldIdx)
 				if err := setFieldValue(field, field.Type(), value); err != nil {
 					return fmt.Errorf("error parsing '%s' at line %d: %w", key, lineNum, err)
 				}
-				continue
-			}
-			if fieldIdx, ok := currentSectionFieldMap[key]; ok {
-				field := currentSectionTarget.Field(fieldIdx)
-				if err := setFieldValue(field, field.Type(), value); err != nil {
-					return fmt.Errorf("error parsing '%s' at line %d: %w", key, lineNum, err)
+				tag := currentSectionTarget.Type().Field(fieldIdx).Tag
+				if err := validateRanges([]fieldInfo{{
+					name: key, field: field, fieldType: field.Type(),
+					minValue: tag.Get("min"), maxValue: tag.Get("max"),
+				}}); err != nil {
+					return fmt.Errorf("line %d: %w", lineNum, err)
 				}
 				continue
 			}
@@ -446,7 +451,7 @@ func setFieldValue(fv reflect.Value, ft reflect.Type, value string) error {
 	return nil
 }
 
-func applyFlags(fields []fieldInfo, values map[string]interface{}, fs *flag.FlagSet) {
+func applyFlags(fields []fieldInfo, values map[string]interface{}, fs *flag.FlagSet) error {
 	for _, f := range fields {
 		ptr, ok := values[f.name]
 		if !ok {
@@ -487,17 +492,17 @@ func applyFlags(fields []fieldInfo, values map[string]interface{}, fs *flag.Flag
 		case *int64:
 			f.field.SetInt(*v)
 		case *uint:
-			if f.fieldType.Kind() == reflect.Uint32 {
-				f.field.SetUint(uint64(*v))
-			} else {
-				f.field.SetUint(uint64(*v))
+			if f.field.OverflowUint(uint64(*v)) {
+				return fmt.Errorf("invalid value for %s: %d (overflows %s)", f.name, *v, f.fieldType)
 			}
+			f.field.SetUint(uint64(*v))
 		case *bool:
 			f.field.SetBool(*v)
 		case *time.Duration:
 			f.field.Set(reflect.ValueOf(*v))
 		}
 	}
+	return nil
 }
 
 func toKebabCase(s string) string {

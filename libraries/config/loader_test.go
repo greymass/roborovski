@@ -1101,3 +1101,11 @@ func TestFlagSet_HelpShowsRanges(t *testing.T) {
 		t.Errorf("help output missing range beside default:\n%s", out.String())
 	}
 }
+
+func TestUint32FlagCannotWrapBeforeValidation(t *testing.T) {
+	var cfg struct{ Limit uint32 }
+	err := LoadWithOptions(&cfg, []string{"--limit=4294967297"}, &LoadOptions{ConfigFlag: "config", SkipAutoConfig: true})
+	if err == nil || !strings.Contains(err.Error(), "limit") {
+		t.Fatalf("overflow accepted: %v", err)
+	}
+}

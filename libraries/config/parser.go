@@ -167,7 +167,7 @@ func ParseBool(value string) bool {
 
 func ParseDurationOrSeconds(name, value string) (time.Duration, error) {
 	d, err := time.ParseDuration(value)
-	if err != nil {
+	if err != nil && strings.Trim(value, "+-.0123456789") == "" {
 		d, err = time.ParseDuration(value + "s")
 	}
 	if err != nil {
