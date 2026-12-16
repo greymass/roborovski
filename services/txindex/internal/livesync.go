@@ -52,8 +52,7 @@ func (s *LiveSyncer) syncLoop() {
 	defer s.running.Store(false)
 	defer close(s.doneCh)
 
-	meta := s.idx.GetMeta()
-	currentBlock := meta.LastIndexedBlock
+	currentBlock := max(1, s.idx.LastIndexedBlock())
 
 	lastLogTime := time.Now()
 	lastLogBlock := currentBlock
@@ -172,7 +171,12 @@ func (s *LiveSyncer) TriggerMerge() error {
 		partition := s.idx.GetPartition(partitionID)
 
 		if err := partition.Load(); err != nil {
-			logger.Printf("sync", "Warning: could not load partition %04x: %v", partitionID, err)
+			return err
+		}
+		if !partition.loaded {
+			if err := os.MkdirAll(PartitionIDToDirPath(s.idx.basePath, partitionID), 0755); err != nil {
+				return err
+			}
 		}
 
 		path := PartitionIDToPath(s.idx.basePath, partitionID)

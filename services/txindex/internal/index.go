@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -197,6 +198,12 @@ func (idx *TrxIndex) Lookup(trxIDHex string) (uint32, error) {
 
 func (idx *TrxIndex) verifyTransaction(blockNum uint32, trxIDHex string) bool {
 	trxIDs, _, _, err := idx.reader.GetTransactionIDsOnly(blockNum)
+	if errors.Is(err, corereader.ErrBeyondHead) || errors.Is(err, corereader.ErrNotReady) {
+		if _, lib, err := idx.reader.GetStateProps(true); err != nil || blockNum > lib {
+			return false
+		}
+		trxIDs, _, _, err = idx.reader.GetTransactionIDsOnly(blockNum)
+	}
 	if err != nil {
 		return false
 	}
