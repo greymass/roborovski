@@ -45,10 +45,12 @@ type Circuit struct {
 	probeGap     time.Duration
 	probe        func(ctx context.Context) error
 
-	mu        sync.Mutex
-	failures  int
-	open      bool
-	openUntil time.Time
+	mu         sync.Mutex
+	failures   int
+	pending    int
+	confirming bool
+	open       bool
+	openUntil  time.Time
 
 	probes singleflight.Group
 }
@@ -85,35 +87,63 @@ func (c *Circuit) Record(o Outcome) {
 		c.mu.Lock()
 		if !c.open {
 			c.failures = 0
+			c.pending = 0
 		}
 		c.mu.Unlock()
 	case OutcomeFailure:
-		c.recordFailure()
+		c.mu.Lock()
+		c.recordFailuresLocked(1)
+		c.mu.Unlock()
 	case OutcomeSuspect:
 		c.Confirm()
 	}
 }
 
 func (c *Circuit) Confirm() {
-	if c.IsOpen() {
+	c.confirm(false)
+}
+
+func (c *Circuit) confirm(async bool) {
+	c.mu.Lock()
+	if c.open {
+		c.mu.Unlock()
 		return
 	}
-	if err := c.runProbe(); err != nil {
-		c.recordFailure()
+	c.pending++
+	if c.confirming {
+		c.mu.Unlock()
+		return
+	}
+	c.confirming = true
+	c.mu.Unlock()
+	if async {
+		go c.finishConfirmation()
+	} else {
+		c.finishConfirmation()
 	}
 }
 
-func (c *Circuit) recordFailure() {
+func (c *Circuit) finishConfirmation() {
+	err := c.runProbe()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.confirming = false
+	if err != nil && c.pending > 0 {
+		c.recordFailuresLocked(c.pending)
+	}
+	c.pending = 0
+}
+
+func (c *Circuit) recordFailuresLocked(count int) {
 	if c.open {
 		return
 	}
-	c.failures++
+	c.failures += count
 	if c.failures < c.threshold {
 		return
 	}
 	c.open = true
+	c.pending = 0
 	c.failures = 0
 	c.openUntil = time.Now().Add(c.openDuration)
 	metrics.CircuitBreakerOpen.WithLabelValues(c.name).Set(1)
@@ -149,8 +179,8 @@ func (c *Circuit) recover() {
 			c.mu.Lock()
 			c.open = false
 			c.failures = 0
-			c.mu.Unlock()
 			metrics.CircuitBreakerOpen.WithLabelValues(c.name).Set(0)
+			c.mu.Unlock()
 			logger.Printf(circuitLogCategory, "Circuit for %s closed", c.name)
 			return
 		}
@@ -182,8 +212,10 @@ func healthProbe(client *http.Client, baseURL string) func(ctx context.Context) 
 		if err != nil {
 			return err
 		}
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		resp.Body.Close()
+		defer resp.Body.Close()
+		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+			return err
+		}
 		if resp.StatusCode != http.StatusOK {
 			return fmt.Errorf("health returned %d", resp.StatusCode)
 		}
@@ -195,7 +227,7 @@ func classifyError(ctx context.Context, err error) Outcome {
 	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
 		return OutcomeIgnored
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
 		return OutcomeSuspect
 	}
 	var netErr net.Error

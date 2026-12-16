@@ -335,3 +335,42 @@ func TestProxyClientHangupDoesNotCount(t *testing.T) {
 		t.Fatal("a client hanging up opened the circuit")
 	}
 }
+
+func TestSuccessClearsPendingFailures(t *testing.T) {
+	probe := &fakeProbe{results: []error{errors.New("down")}, block: make(chan struct{})}
+	c := newTestCircuit(2, time.Hour, probe)
+	c.confirm(true)
+	waitFor(t, "first probe", func() bool { return probe.calls.Load() == 1 })
+	c.Record(OutcomeSuccess)
+	c.confirm(true)
+	close(probe.block)
+	waitFor(t, "confirmation", func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return !c.confirming
+	})
+	if c.IsOpen() {
+		t.Fatal("counted a failure from before the success")
+	}
+	c.Record(OutcomeFailure)
+	if !c.IsOpen() {
+		t.Fatal("lost the failure after the success")
+	}
+}
+
+func TestHealthProbeRequiresCompleteResponse(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(errorReader{io.ErrUnexpectedEOF})}, nil
+	})}
+	if err := healthProbe(client, "http://backend")(context.Background()); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("truncated health response: %v", err)
+	}
+}
+
+type errorReader struct{ err error }
+
+func (r errorReader) Read([]byte) (int, error) { return 0, r.err }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
