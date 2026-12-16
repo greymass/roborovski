@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 )
 
@@ -192,5 +193,54 @@ func TestHTTPBatchEndpoint_ErrorResponses(t *testing.T) {
 				t.Fatal("expected error")
 			}
 		})
+	}
+}
+
+func TestRemoteSyncMatchesLocalActions(t *testing.T) {
+	local, err := NewSliceReader("testdata/slices")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	raw, err := local.GetRawBlocksBatch(500, 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := NewStreamReader("unused", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	for _, filter := range []ActionFilterFunc{nil, NewActionFilter([]string{"eosio::onblock"}).AsFunc()} {
+		blocks, err := local.GetRawBlockBatchFiltered(500, 500, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := FilterRawBlock(blocks[0], filter)
+		if filter == nil && len(want.Actions) == 0 {
+			t.Fatal("fixture has no actions")
+		}
+		buf := &bytes.Buffer{}
+		if err := writeBlockChunkForTest(buf, 500, raw[0].Data); err != nil {
+			t.Fatal(err)
+		}
+		batch, err := (&HTTPReader{}).parseBlockBatchResponse(buf, 500, 500, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var received *RawBlock
+		if filter == nil {
+			received, err = stream.processBlockData(500, raw[0].Data)
+		} else {
+			received, err = stream.processBlockDataFiltered(500, raw[0].Data, filter)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for source, b := range map[string]RawBlock{"HTTP": batch[0], "stream": *received} {
+			if got := FilterRawBlock(b, filter); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s got %+v, want %+v", source, got, want)
+			}
+		}
 	}
 }

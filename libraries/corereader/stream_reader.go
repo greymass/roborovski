@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/greymass/roborovski/libraries/corestream"
 	"github.com/greymass/roborovski/libraries/chain"
+	"github.com/greymass/roborovski/libraries/corestream"
 	"github.com/greymass/roborovski/libraries/logger"
 )
 
@@ -147,15 +147,8 @@ func (sr *StreamReader) processBlockData(blockNum uint32, data []byte) (*RawBloc
 		}
 	}
 
-	blob := bytesToBlockBlob(data)
-	notifs, actionMeta := extractNotificationsWithMetadata(blob)
-
-	return &RawBlock{
-		BlockNum:      blockNum,
-		BlockTime:     blob.Block.BlockTimeUint32,
-		Notifications: notifs,
-		ActionMeta:    actionMeta,
-	}, nil
+	block := parseRawBlock(data, blockNum, nil)
+	return &block, nil
 }
 
 func (sr *StreamReader) NextBlockFiltered(filterFunc ActionFilterFunc) (*RawBlock, error) {
@@ -188,15 +181,8 @@ func (sr *StreamReader) processBlockDataFiltered(blockNum uint32, data []byte, f
 	sr.lastBlockTime = time.Now()
 	sr.mu.Unlock()
 
-	blob := bytesToBlockBlob(data)
-	notifs, actionMeta, _ := extractNotificationsWithMetadataFiltered(blob, filterFunc)
-
-	return &RawBlock{
-		BlockNum:      blockNum,
-		BlockTime:     blob.Block.BlockTimeUint32,
-		Notifications: notifs,
-		ActionMeta:    actionMeta,
-	}, nil
+	block := parseRawBlock(data, blockNum, filterFunc)
+	return &block, nil
 }
 
 func (sr *StreamReader) GetStateProps(bypassCache bool) (head uint32, lib uint32, err error) {

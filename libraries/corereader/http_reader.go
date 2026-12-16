@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/greymass/roborovski/libraries/corestream"
 	"github.com/greymass/roborovski/libraries/chain"
+	"github.com/greymass/roborovski/libraries/corestream"
 	"github.com/greymass/roborovski/libraries/encoding"
 )
 
@@ -278,17 +278,7 @@ func (hr *HTTPReader) parseBlockBatchResponse(r io.Reader, startBlock, endBlock 
 				blockNum, dataLen, err)
 		}
 
-		blob := bytesToBlockBlob(blockData)
-		notifs, actionMeta, _ := extractNotificationsWithMetadataFiltered(blob, filterFunc)
-		blockTime := chain.TimeToUint32(blob.Block.BlockTime)
-
-		results = append(results, RawBlock{
-			BlockNum:      blockNum,
-			BlockTime:     blockTime,
-			Notifications: notifs,
-			ActionMeta:    actionMeta,
-		})
-
+		results = append(results, parseRawBlock(blockData, blockNum, filterFunc))
 		expectedBlock++
 	}
 
