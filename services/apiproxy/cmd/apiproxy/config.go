@@ -25,7 +25,7 @@ type Config struct {
 	HTTPSocket      string   `name:"http-socket" default:"./apiproxy.sock" help:"HTTP API Unix socket ('none' to disable)"`
 	MetricsListen   string   `name:"metrics-listen" default:"none" help:"Metrics endpoint address (e.g., 'localhost:9090' or '/path/to/metrics.sock')"`
 	LogFile         string   `name:"log-file" help:"Log output file path (logs to both stdout and file when set)"`
-	LogFilter       []string `name:"log-filter" default:"startup,http,proxy" help:"Log category filter (comma-separated)"`
+	LogFilter       []string `name:"log-filter" default:"startup,http,proxy,circuit" help:"Comma-separated log categories. Include http for request lines and circuit for circuit breaker events."`
 	Profile         bool     `name:"profile" help:"Enable periodic CPU profiling"`
 	ProfileInterval int      `name:"profile-interval" default:"60" min:"1" help:"Profile logging interval in seconds"`
 	PprofPort       string   `name:"pprof-port" help:"Port for pprof debugging endpoint"`
