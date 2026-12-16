@@ -4,7 +4,7 @@
 BINDIR := bin
 SERVICES := actionindex coreverify apiproxy coreindex txindex
 NPROC := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
+VERSION ?= $(shell git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*/*' --always --dirty 2>/dev/null || echo "dev")
 
 # All modules (libraries + services) for tagging
 MODULES := $(shell find . -name "go.mod" -type f | sed 's|./||; s|/go.mod||' | sort)
@@ -50,8 +50,12 @@ clean: ## Remove build artifacts
 	done
 	@echo "✅ Clean complete"
 
+.PHONY: test-version
+test-version:
+	@sh tools/test-version.sh "$(MAKE)"
+
 .PHONY: test
-test: ## Run tests for all modules
+test: test-version ## Run tests for all modules
 	@echo "Testing all workspace modules..."
 	@go test -p 1 $(GOTEST_FLAGS) $$(awk '/use \(/{flag=1;next}/\)/{flag=0}flag' go.work | tr -d '\t' | sed 's|$$|/...|')
 	@echo ""
@@ -125,6 +129,10 @@ list: ## List all modules in workspace
 	@echo "Workspace modules:"
 	@awk '/use \(/{flag=1;next}/\)/{flag=0}flag' go.work | tr -d '\t'
 
+.PHONY: version
+version:
+	@echo "$(VERSION)"
+
 # =============================================================================
 # Helper Functions
 # =============================================================================
@@ -133,7 +141,7 @@ list: ## List all modules in workspace
 define needs_rebuild
 $(shell \
 	target=$(BINDIR)/$(1); \
-	if [ ! -f "$$target" ]; then \
+	if [ ! -f "$$target" ] || [ Makefile -nt "$$target" ]; then \
 		echo "1"; \
 	elif [ "$$(find $(2) -name '*.go' -newer $$target 2>/dev/null | wc -l | tr -d ' ')" != "0" ]; then \
 		echo "1"; \
