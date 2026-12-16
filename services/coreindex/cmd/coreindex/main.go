@@ -657,7 +657,7 @@ func syncFromTraceFiles(config *server.Config, traceConfig *tracereader.Config, 
 		if flushInterval < sliceSize {
 			flushInterval = sliceSize
 			if (*config).Debug {
-				logger.Printf("sync", "Bulk sync mode detected (%d blocks): aligning flush-interval=%d with slice-size",
+				logger.Printf("sync", "Bulk sync mode detected (%d blocks): raising flush-interval to %d blocks per slice",
 					blocksToSync, flushInterval)
 			}
 		}
@@ -2023,7 +2023,7 @@ func main() {
 	if cfg.Zstd {
 		compressionStr = fmt.Sprintf("zstd level %d", cfg.ZstdLevel)
 	}
-	logger.Printf("startup", "Storage: %s (slice-size: %d, compression: %s)", cfg.Path, cfg.SliceSize, compressionStr)
+	logger.Printf("startup", "Storage: %s (%d blocks per slice, compression: %s)", cfg.Path, appendlog.DefaultBlocksPerSlice, compressionStr)
 	logger.Printf("startup", "Trace source: %s (stride: %d)", traceConfig.Dir, cfg.Stride)
 	logger.Printf("startup", "Sync: %d workers, %d prefetchers, flush every %d blocks", cfg.Workers, cfg.Prefetchers, cfg.FlushInterval)
 	if cfg.StartBlock > 0 {
@@ -2103,7 +2103,6 @@ func main() {
 	// Open slice store (mandatory)
 	opts := appendlog.SliceStoreOptions{
 		Debug:            cfg.Debug,
-		BlocksPerSlice:   uint32(cfg.SliceSize),
 		MaxCachedSlices:  cfg.MaxCachedSlices,
 		BlockCacheSize:   500,
 		EnableZstd:       cfg.Zstd,
@@ -2124,7 +2123,7 @@ func main() {
 	publisher, err := publish.Open(publish.Config{
 		CoreRoot:  cfg.Path,
 		ABIRoot:   abiPath,
-		SliceSpan: uint32(cfg.SliceSize),
+		SliceSpan: appendlog.DefaultBlocksPerSlice,
 		ChainID:   chainID,
 		HeadID:    blockIDFromBlob,
 		Erase:     cfg.Replay,
@@ -2220,8 +2219,8 @@ func main() {
 		}
 
 		// Get slice path
-		slicePath := filepath.Join(cfg.Path, fmt.Sprintf("history_%010d-%010d",
-			sliceNum*uint32(cfg.SliceSize)+1, (sliceNum+1)*uint32(cfg.SliceSize)))
+		span := store.GetBlocksPerSlice()
+		slicePath := filepath.Join(cfg.Path, fmt.Sprintf("history_%010d-%010d", sliceNum*span+1, (sliceNum+1)*span))
 
 		logger.Printf("startup", "  Repairing slice %d from data.log...", sliceNum)
 		startTime := time.Now()
@@ -2367,7 +2366,7 @@ func main() {
 			cfg.SliceDownloadURL,
 			cfg.Path,
 			cfg.SliceDownloadParallel,
-			uint32(cfg.SliceSize),
+			store.GetBlocksPerSlice(),
 			cfg.SliceDownloadTimeout,
 			store,
 		)

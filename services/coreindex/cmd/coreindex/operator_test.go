@@ -29,12 +29,12 @@ func testBlock(n uint32) []byte {
 	return b
 }
 
-// crashedStore commits blocks 2 to 350 in 100-block slices and leaves 351 to 353 written but uncommitted.
+// crashedStore leaves three uncommitted blocks past the head in the second slice.
 func crashedStore(t *testing.T) (string, string) {
 	t.Helper()
 	core := filepath.Join(t.TempDir(), "core")
 	abi := filepath.Join(core, "abis")
-	pub, err := publish.Open(publish.Config{CoreRoot: core, ABIRoot: abi, SliceSpan: 100, HeadID: blockIDFromBlob})
+	pub, err := publish.Open(publish.Config{CoreRoot: core, ABIRoot: abi, SliceSpan: helperSpan, HeadID: blockIDFromBlob})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func crashedStore(t *testing.T) (string, string) {
 	if err := pub.Prepare(); err != nil {
 		t.Fatal(err)
 	}
-	s, err := appendlog.NewSliceStore(core, appendlog.SliceStoreOptions{BlocksPerSlice: 100})
+	s, err := appendlog.NewSliceStore(core, appendlog.SliceStoreOptions{BlocksPerSlice: helperSpan})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func crashedStore(t *testing.T) (string, string) {
 		var batch []appendlog.BlockEntry
 		for n := from; n <= to; n++ {
 			batch = append(batch, appendlog.BlockEntry{BlockNum: n, Data: testBlock(n), GlobMin: uint64(n) * 10, GlobMax: uint64(n)*10 + 9})
-			if n%40 == 0 {
+			if n%2000 == 0 {
 				if err := w.Write(n, uint64(n), []byte(`{}`)); err != nil {
 					t.Fatal(err)
 				}
@@ -66,11 +66,11 @@ func crashedStore(t *testing.T) (string, string) {
 			t.Fatal(err)
 		}
 	}
-	write(2, 350)
+	write(2, 12500)
 	if _, err := pub.Commit(s, w); err != nil {
 		t.Fatal(err)
 	}
-	write(351, 353)
+	write(12501, 12503)
 	if err := s.Sync(); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestOperatorModes(t *testing.T) {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 	core, _ := crashedStore(t)
-	base := []string{"--index-storage", core, "--slice-size", "100"}
+	base := []string{"--index-storage", core}
 	traces := t.TempDir()
 
 	out, code := run(t, bin, append(base, "--preflight", "--preflight-target", "trace_api", "--trace-dir", traces)...)
@@ -109,14 +109,14 @@ func TestOperatorModes(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatalf("preflight printed something other than its report: %v\n%s", err, out)
 	}
-	if code != exitBlocked || report.Result != preflight.ResultBlocked || report.Boundary.Head != 350 || len(report.Blockers) != 1 {
+	if code != exitBlocked || report.Result != preflight.ResultBlocked || report.Boundary.Head != 12500 || len(report.Blockers) != 1 {
 		t.Fatalf("preflight exit %d: %s", code, out)
 	}
-	if _, code := run(t, bin, append(base, "--preflight", "--preflight-target", "plugin")...); code != exitBlocked {
-		t.Fatalf("direct preflight on 100-block slices exited %d", code)
+	if out, code := run(t, bin, append(base, "--preflight", "--preflight-target", "plugin")...); code != 0 {
+		t.Fatalf("plugin preflight exit %d: %s", code, out)
 	}
 
-	headSlice := filepath.Join(core, "history_0000000301-0000000400", "data.log")
+	headSlice := filepath.Join(core, "history_0000010001-0000020000", "data.log")
 	before, _ := os.Stat(headSlice)
 	if out, code := run(t, bin, append(base, "--recover")...); code != 0 {
 		t.Fatalf("recover exit %d: %s", code, out)
@@ -127,9 +127,9 @@ func TestOperatorModes(t *testing.T) {
 	}
 
 	for _, args := range [][]string{
-		{"--reset-after-block", "250"},
-		{"--reset-after-block", "400"},
-		{"--recover", "--reset-after-block", "200"},
+		{"--reset-after-block", "9900"},
+		{"--reset-after-block", "20000"},
+		{"--recover", "--reset-after-block", "10000"},
 		{"--recover", "--read-only"},
 	} {
 		if out, code := run(t, bin, append(base, args...)...); code == 0 {
@@ -140,19 +140,19 @@ func TestOperatorModes(t *testing.T) {
 		t.Fatal("a refused mode changed the manifest")
 	}
 
-	if out, code := run(t, bin, append(base, "--reset-after-block", "200")...); code != 0 {
+	if out, code := run(t, bin, append(base, "--reset-after-block", "10000")...); code != 0 {
 		t.Fatalf("reset exit %d: %s", code, out)
 	}
 	m, _ = coremanifest.ReadManifest(core)
-	if m.Head != 200 || m.Epoch != 2 || m.ABIIndexLen != 5 {
+	if m.Head != 10000 || m.Epoch != 2 || m.ABIIndexLen != 5 {
 		t.Fatalf("after reset: head %d, epoch %d, %d ABI entries", m.Head, m.Epoch, m.ABIIndexLen)
 	}
-	if _, err := os.Stat(filepath.Join(core, "history_0000000201-0000000300")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("reset left slice 2")
+	if _, err := os.Stat(filepath.Join(core, "history_0000010001-0000020000")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("reset left slice 1")
 	}
 
 	out, code = run(t, bin, append(base, "--preflight", "--preflight-target", "trace_api", "--trace-dir", traces)...)
-	if err := json.Unmarshal([]byte(out), &report); err != nil || report.Boundary.Head != 200 || report.Boundary.Epoch != 2 {
+	if err := json.Unmarshal([]byte(out), &report); err != nil || report.Boundary.Head != 10000 || report.Boundary.Epoch != 2 {
 		t.Fatalf("preflight after reset (exit %d): %s", code, out)
 	}
 }
@@ -180,7 +180,7 @@ func TestRebuildABIsRefused(t *testing.T) {
 	}
 	w.Close()
 	held, _ := crashedStore(t)
-	pub, err := publish.Open(publish.Config{CoreRoot: held, ABIRoot: filepath.Join(held, "abis"), SliceSpan: 100, HeadID: blockIDFromBlob})
+	pub, err := publish.Open(publish.Config{CoreRoot: held, ABIRoot: filepath.Join(held, "abis"), SliceSpan: helperSpan, HeadID: blockIDFromBlob})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestRebuildABIsRefused(t *testing.T) {
 
 	for name, core := range map[string]string{"manifest": managed, "no manifest": legacy, "writer running": held} {
 		before := treeDigest(t, core)
-		out, code := run(t, bin, "--index-storage", core, "--slice-size", "100", "--rebuild-abis")
+		out, code := run(t, bin, "--index-storage", core, "--rebuild-abis")
 		if code == 0 || !strings.Contains(out, "--rebuild-abis is refused") {
 			t.Fatalf("%s: exit %d: %s", name, code, out)
 		}
@@ -218,7 +218,7 @@ func TestChainIDCheckedInEveryMode(t *testing.T) {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 	core, _ := crashedStore(t)
-	base := []string{"--index-storage", core, "--slice-size", "100"}
+	base := []string{"--index-storage", core}
 	recorded := strings.Repeat("aa", 32)
 	other := strings.Repeat("bb", 32)
 
@@ -233,7 +233,7 @@ func TestChainIDCheckedInEveryMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, err := publish.Open(publish.Config{CoreRoot: core, ABIRoot: filepath.Join(core, "abis"), SliceSpan: 100, HeadID: blockIDFromBlob, ChainID: id})
+	pub, err := publish.Open(publish.Config{CoreRoot: core, ABIRoot: filepath.Join(core, "abis"), SliceSpan: helperSpan, HeadID: blockIDFromBlob, ChainID: id})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestChainIDCheckedInEveryMode(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"--recover"},
-		{"--reset-after-block", "200"},
+		{"--reset-after-block", "10000"},
 		{"--read-only", "--http-listen", "127.0.0.1:0", "--stream-listen", "none"},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -265,7 +265,7 @@ func TestChainIDCheckedInEveryMode(t *testing.T) {
 	if m2, _ := coremanifest.ReadManifest(core); *m2 != *m {
 		t.Fatal("a refused mode changed the manifest")
 	}
-	if out, code := run(t, bin, append(base, "--reset-after-block", "200", "--chain-id", recorded)...); code != 0 {
+	if out, code := run(t, bin, append(base, "--reset-after-block", "10000", "--chain-id", recorded)...); code != 0 {
 		t.Fatalf("reset with the recorded chain exited %d: %s", code, out)
 	}
 }

@@ -11,7 +11,6 @@ func TestConfigRefusesOutOfRangeValues(t *testing.T) {
 		{"--flush-interval=0", "invalid value for flush-interval: 0 (must be from 1 to 4294967295)"},
 		{"--workers=0", "invalid value for workers: 0 (must be from 1 to 4294967295)"},
 		{"--stride=0", "invalid value for stride: 0"},
-		{"--slice-size=0", "invalid value for slice-size: 0"},
 		{"--max-cached-slices=0", "invalid value for max-cached-slices: 0"},
 		{"--prefetchers=0", "invalid value for prefetchers: 0"},
 		{"--stream-max-clients=0", "invalid value for stream-max-clients: 0"},

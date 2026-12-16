@@ -351,7 +351,7 @@ func TestResetKilledAtEachStep(t *testing.T) {
 		t.Fatal("template writer was killed")
 	}
 	args := func(core string, extra ...string) []string {
-		return append([]string{"--index-storage", core, "--slice-size", strconv.Itoa(helperSpan)}, extra...)
+		return append([]string{"--index-storage", core}, extra...)
 	}
 
 	want := filepath.Join(t.TempDir(), "core")

@@ -106,7 +106,7 @@ func snapshotAt(n uint32) *SnapshotInfo {
 }
 
 func direct(core, abi string, snap *SnapshotInfo) Options {
-	return Options{Target: TargetDirect, CoreRoot: core, ABIRoot: abi, SliceSpan: DirectSliceSpan, HeadID: headID, Snapshot: snap}
+	return Options{Target: TargetDirect, CoreRoot: core, ABIRoot: abi, HeadID: headID, Snapshot: snap}
 }
 
 func files(t *testing.T, root string) map[string][]byte {
@@ -143,7 +143,7 @@ func expect(t *testing.T, r *Report, result Result, name string, status Status) 
 }
 
 func TestPreflightDirect(t *testing.T) {
-	core, abi := store(t, DirectSliceSpan, 2, 10010)
+	core, abi := store(t, sliceSpan, 2, 10010)
 	before := files(t, core)
 
 	r := Run(direct(core, abi, snapshotAt(10000)))
@@ -182,11 +182,16 @@ func TestPreflightDirect(t *testing.T) {
 }
 
 func TestPreflightBlockers(t *testing.T) {
-	core, abi := store(t, 100, 2, 250)
-	expect(t, Run(direct(core, abi, snapshotAt(200))), ResultBlocked, "geometry", Fail)
+	small, smallABI := store(t, 100, 2, 250)
+	for _, target := range []Target{TargetDirect, TargetTrace} {
+		o := direct(small, smallABI, nil)
+		o.Target = target
+		expect(t, Run(o), ResultBlocked, "geometry", Fail)
+	}
 
+	core, abi := store(t, sliceSpan, 2, 250)
 	o := direct(core, abi, nil)
-	o.Target, o.SliceSpan = TargetTrace, 100
+	o.Target = TargetTrace
 	o.TraceBlock = linked(251)
 	expect(t, Run(o), ResultReady, "trace input", Pass)
 	o.TraceBlock = func(uint32) (TraceBlock, bool, error) { return TraceBlock{}, false, nil }
@@ -196,10 +201,6 @@ func TestPreflightBlockers(t *testing.T) {
 	o.ChainID = blockID(7)
 	expect(t, Run(o), ResultBlocked, "chain", Fail)
 	o.ChainID = [32]byte{}
-
-	o.SliceSpan = 200
-	expect(t, Run(o), ResultBlocked, "geometry", Fail)
-	o.SliceSpan = 100
 
 	m, _ := coremanifest.ReadManifest(core)
 	m.HeadID = blockID(1)
@@ -218,11 +219,11 @@ func TestPreflightBlockers(t *testing.T) {
 }
 
 func TestPreflightStoreStates(t *testing.T) {
-	core, abi := store(t, 100, 2, 250)
+	core, abi := store(t, sliceSpan, 2, 250)
 	o := direct(core, abi, nil)
-	o.Target, o.SliceSpan = TargetTrace, 100
+	o.Target = TargetTrace
 
-	pub, err := publish.Open(publish.Config{CoreRoot: core, ABIRoot: abi, SliceSpan: 100, HeadID: headID})
+	pub, err := publish.Open(publish.Config{CoreRoot: core, ABIRoot: abi, SliceSpan: sliceSpan, HeadID: headID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,20 +255,20 @@ func TestPreflightStoreStates(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	coremanifest.WriteBinding(core, &coremanifest.Binding{Role: coremanifest.RoleCore, SliceSpan: 100})
+	coremanifest.WriteBinding(core, &coremanifest.Binding{Role: coremanifest.RoleCore, SliceSpan: sliceSpan})
 	r = Run(o)
 	expect(t, r, ResultReady, "binding", Pass)
 	expect(t, r, ResultReady, "manifest", Pass)
 
 	os.Remove(coremanifest.BindingPath(core))
-	coremanifest.WriteBinding(abi, &coremanifest.Binding{Role: coremanifest.RoleABI, SliceSpan: 100})
+	coremanifest.WriteBinding(abi, &coremanifest.Binding{Role: coremanifest.RoleABI, SliceSpan: sliceSpan})
 	expect(t, Run(o), ResultBlocked, "binding", Fail)
 }
 
 func TestPreflightRetriesWhileTheManifestMoves(t *testing.T) {
-	core, abi := store(t, 100, 2, 250)
+	core, abi := store(t, sliceSpan, 2, 250)
 	o := direct(core, abi, nil)
-	o.Target, o.SliceSpan, o.Attempts, o.RetryBackoff = TargetTrace, 100, 3, 1
+	o.Target, o.Attempts, o.RetryBackoff = TargetTrace, 3, 1
 	moves := 0
 	bump := func(n uint32) (TraceBlock, bool, error) {
 		if n == 250 {
@@ -299,9 +300,9 @@ func TestPreflightRetriesWhileTheManifestMoves(t *testing.T) {
 }
 
 func TestPreflightTraceNamesLayout(t *testing.T) {
-	core, abi := store(t, 100, 2, 250)
+	core, abi := store(t, sliceSpan, 2, 250)
 	o := direct(core, abi, nil)
-	o.Target, o.SliceSpan = TargetTrace, 100
+	o.Target = TargetTrace
 	o.TraceBlock = func(uint32) (TraceBlock, bool, error) { return TraceBlock{}, false, nil }
 
 	o.TraceLayout = func() (TraceLayout, error) {
@@ -324,9 +325,9 @@ func TestPreflightTraceNamesLayout(t *testing.T) {
 }
 
 func TestPreflightTraceIdentity(t *testing.T) {
-	core, abi := store(t, 100, 2, 250)
+	core, abi := store(t, sliceSpan, 2, 250)
 	o := direct(core, abi, nil)
-	o.Target, o.SliceSpan = TargetTrace, 100
+	o.Target = TargetTrace
 
 	o.TraceBlock = linked(251)
 	expect(t, Run(o), ResultReady, "trace identity", Pass)

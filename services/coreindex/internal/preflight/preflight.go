@@ -14,7 +14,7 @@ import (
 	"github.com/greymass/roborovski/services/coreindex/internal/publish"
 )
 
-const DirectSliceSpan = 10000
+const sliceSpan = appendlog.DefaultBlocksPerSlice
 
 type Target string
 
@@ -61,12 +61,11 @@ func ReadSnapshotInfo(path string) (*SnapshotInfo, error) {
 }
 
 type Options struct {
-	Target    Target
-	CoreRoot  string
-	ABIRoot   string
-	SliceSpan uint32
-	ChainID   [32]byte // all zero when not configured
-	HeadID    func(block []byte) ([32]byte, error)
+	Target   Target
+	CoreRoot string
+	ABIRoot  string
+	ChainID  [32]byte // all zero when not configured
+	HeadID   func(block []byte) ([32]byte, error)
 
 	Snapshot     *SnapshotInfo                                // direct ingestion's starting snapshot, nil when none was given
 	TraceBlock   func(block uint32) (TraceBlock, bool, error) // false when the trace files do not hold the block
@@ -172,7 +171,7 @@ func inspect(o Options) *Report {
 	core, ok := checkBindings(r, o, err == nil)
 	switch {
 	case errors.Is(err, coremanifest.ErrNoManifest):
-		a, _, _, err := publish.AdoptionBoundary(o.CoreRoot, o.ABIRoot, o.SliceSpan)
+		a, _, _, err := publish.AdoptionBoundary(o.CoreRoot, o.ABIRoot, sliceSpan)
 		if err != nil {
 			r.add("manifest", Fail, "no manifest, and the store cannot be adopted: %v", err)
 			return r
@@ -248,16 +247,12 @@ func checkPaths(r *Report, o Options) bool {
 }
 
 func checkGeometry(r *Report, o Options) {
-	if o.Target == TargetDirect && o.SliceSpan != DirectSliceSpan {
-		r.add("geometry", Fail, "plugin mode requires %d-block slices, configured span is %d", DirectSliceSpan, o.SliceSpan)
-		return
-	}
-	x, err := appendlog.ScanSlices(o.CoreRoot, o.SliceSpan)
+	x, err := appendlog.ScanSlices(o.CoreRoot, sliceSpan)
 	if err != nil {
 		r.add("geometry", Fail, "%v", err)
 		return
 	}
-	r.add("geometry", Pass, "%d slice directories of %d blocks", x.Count, o.SliceSpan)
+	r.add("geometry", Pass, "%d slice directories of %d blocks", x.Count, sliceSpan)
 }
 
 func checkBindings(r *Report, o Options, haveManifest bool) (*coremanifest.Binding, bool) {
@@ -278,8 +273,8 @@ func checkBindings(r *Report, o Options, haveManifest bool) (*coremanifest.Bindi
 	case core == nil:
 		r.add("binding", Pass, "neither root is bound; the writer binds both when it adopts the store")
 		return nil, false
-	case core.SliceSpan != o.SliceSpan:
-		r.add("binding", Fail, "store is bound to %d-block slices, configured span is %d", core.SliceSpan, o.SliceSpan)
+	case core.SliceSpan != sliceSpan:
+		r.add("binding", Fail, "store is bound to %d-block slices, coreindex requires %d", core.SliceSpan, sliceSpan)
 		return core, false
 	}
 	detail := ""
@@ -295,7 +290,7 @@ func checkHead(r *Report, o Options, m *coremanifest.Manifest) {
 		r.add("head", Pass, "empty store")
 		return
 	}
-	b, err := appendlog.BoundsAt(o.CoreRoot, o.SliceSpan, m.Head)
+	b, err := appendlog.BoundsAt(o.CoreRoot, sliceSpan, m.Head)
 	if err != nil {
 		r.add("head", Fail, "%v", err)
 		return
@@ -390,7 +385,7 @@ func checkSnapshot(r *Report, o Options) {
 		r.add("snapshot", Pass, "empty store; the writer plugin starts after snapshot block %d", s)
 		return
 	}
-	b, err := appendlog.BoundsAt(o.CoreRoot, o.SliceSpan, s)
+	b, err := appendlog.BoundsAt(o.CoreRoot, sliceSpan, s)
 	if err != nil {
 		r.add("snapshot", Unknown, "snapshot block %d is not readable in core storage (%v); its identity is unchecked", s, err)
 	} else if id, err := o.HeadID(b.HeadData); err != nil {

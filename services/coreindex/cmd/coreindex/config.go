@@ -18,7 +18,6 @@ type Config struct {
 	Path             string `name:"index-storage" required:"true" default:"./coreindex.db" help:"Path to coreindex storage directory"`
 	Workers          int    `default:"16" min:"1" max:"4294967295" help:"Worker threads for sync"`
 	FlushInterval    int    `name:"flush-interval" default:"500" min:"1" max:"4294967295" help:"Flush state every N blocks"`
-	SliceSize        int    `name:"slice-size" default:"10000" min:"1" max:"4294967295" help:"Blocks per slice"`
 	MaxCachedSlices  int    `name:"max-cached-slices" default:"2" min:"1" help:"Max slices to keep in memory"`
 	LogSliceInterval int    `name:"log-slice-interval" default:"100" min:"0" max:"4294967295" help:"Log slice creation every N slices; 0 turns these lines off"`
 	StartBlock       int    `name:"start-block" default:"0" min:"0" max:"4294967295" help:"Start syncing from this block on an empty store; 0 starts from block 2"`

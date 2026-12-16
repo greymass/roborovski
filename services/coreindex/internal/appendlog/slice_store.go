@@ -69,7 +69,7 @@ type batchStatsAccum struct {
 // SliceStoreOptions configures the slice store
 type SliceStoreOptions struct {
 	Debug            bool
-	BlocksPerSlice   uint32 // Blocks per slice (default: 1M)
+	BlocksPerSlice   uint32
 	MaxCachedSlices  int    // Max slices to keep in memory (default: 2)
 	BlockCacheSize   int    // Block cache size (default: 500)
 	EnableZstd       bool   // Enable zstd compression (default: false)

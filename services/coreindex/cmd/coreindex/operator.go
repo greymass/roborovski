@@ -10,6 +10,7 @@ import (
 	"github.com/greymass/roborovski/libraries/coremanifest"
 	"github.com/greymass/roborovski/libraries/logger"
 	"github.com/greymass/roborovski/libraries/tracereader"
+	"github.com/greymass/roborovski/services/coreindex/internal/appendlog"
 	"github.com/greymass/roborovski/services/coreindex/internal/preflight"
 	"github.com/greymass/roborovski/services/coreindex/internal/publish"
 )
@@ -92,12 +93,11 @@ func configuredChainID(cfg *Config) [32]byte {
 
 func runPreflight(cfg *Config, traceConfig *tracereader.Config) {
 	o := preflight.Options{
-		Target:    preflight.Target(cfg.PreflightTarget),
-		CoreRoot:  cfg.Path,
-		ABIRoot:   cfg.abiRoot(),
-		SliceSpan: uint32(cfg.SliceSize),
-		ChainID:   configuredChainID(cfg),
-		HeadID:    blockIDFromBlob,
+		Target:   preflight.Target(cfg.PreflightTarget),
+		CoreRoot: cfg.Path,
+		ABIRoot:  cfg.abiRoot(),
+		ChainID:  configuredChainID(cfg),
+		HeadID:   blockIDFromBlob,
 	}
 	switch o.Target {
 	case preflight.TargetDirect:
@@ -151,7 +151,7 @@ func operatorPublishConfig(cfg *Config) publish.Config {
 	return publish.Config{
 		CoreRoot:  cfg.Path,
 		ABIRoot:   cfg.abiRoot(),
-		SliceSpan: uint32(cfg.SliceSize),
+		SliceSpan: appendlog.DefaultBlocksPerSlice,
 		HeadID:    blockIDFromBlob,
 		ChainID:   configuredChainID(cfg),
 

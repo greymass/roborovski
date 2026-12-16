@@ -8,10 +8,10 @@ import (
 )
 
 func TestConfigRejectsUnknownINI(t *testing.T) {
-	for _, key := range []string{"query-trace", "repair", "index-path", "path", "abi-path", "misspelled-option"} {
+	for _, key := range []string{"query-trace", "repair", "slice-size", "index-path", "path", "abi-path", "misspelled-option"} {
 		t.Run(key, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.ini")
-			if err := os.WriteFile(path, []byte(""+key+"=true\n"), 0600); err != nil {
+			if err := os.WriteFile(path, []byte(key+"=10000\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
 			_, err := loadConfig([]string{"--config", path})

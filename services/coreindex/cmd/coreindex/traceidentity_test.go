@@ -232,7 +232,6 @@ func (ts traceStore) preflight() *preflight.Report {
 		Target:     preflight.TargetTrace,
 		CoreRoot:   ts.core,
 		ABIRoot:    ts.abi,
-		SliceSpan:  helperSpan,
 		HeadID:     blockIDFromBlob,
 		TraceBlock: traceBlockReader(ts.traces),
 	})
