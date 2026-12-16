@@ -5,7 +5,7 @@ info:
   version: 1.0.0
 
 servers:
-  - url: http://localhost:9500
+  - url: http://localhost:9430
     description: Default local server
 
 tags:
@@ -15,6 +15,29 @@ tags:
     description: v1 API endpoints for transaction lookup
 
 paths:
+  /health:
+    get:
+      operationId: getTransactionHealth
+      summary: Check index readiness
+      responses:
+        "200":
+          description: The index can serve queries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+        "503":
+          description: The index cannot serve queries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /v1/history/get_transaction:
     get:
       operationId: getTransactionQuery
@@ -28,7 +51,8 @@ paths:
           required: true
           schema:
             type: string
-          description: Transaction ID (64-char hex, or unique prefix)
+            pattern: '^[0-9a-fA-F]{64}$'
+          description: Transaction ID (64 hexadecimal digits)
         - name: traces
           in: query
           required: false
@@ -72,7 +96,8 @@ paths:
               properties:
                 id:
                   type: string
-                  description: Transaction ID (64-char hex, or unique prefix)
+                  pattern: '^[0-9a-fA-F]{64}$'
+                  description: Transaction ID (64 hexadecimal digits)
                 traces:
                   type: boolean
                   default: true
@@ -110,7 +135,8 @@ paths:
           required: true
           schema:
             type: string
-          description: Transaction ID (64-char hex, or unique prefix)
+            pattern: '^[0-9a-fA-F]{64}$'
+          description: Transaction ID (64 hexadecimal digits)
       responses:
         "200":
           description: Transaction status found
@@ -147,7 +173,8 @@ paths:
               properties:
                 id:
                   type: string
-                  description: Transaction ID (64-char hex, or unique prefix)
+                  pattern: '^[0-9a-fA-F]{64}$'
+                  description: Transaction ID (64 hexadecimal digits)
       responses:
         "200":
           description: Transaction status found
@@ -181,7 +208,8 @@ paths:
           required: true
           schema:
             type: string
-          description: Transaction ID (64-char hex, or unique prefix)
+            pattern: '^[0-9a-fA-F]{64}$'
+          description: Transaction ID (64 hexadecimal digits)
         - name: traces
           in: query
           required: false
@@ -222,7 +250,8 @@ paths:
           required: true
           schema:
             type: string
-          description: Transaction ID (64-char hex, or unique prefix)
+            pattern: '^[0-9a-fA-F]{64}$'
+          description: Transaction ID (64 hexadecimal digits)
       responses:
         "200":
           description: Transaction status found
@@ -280,10 +309,10 @@ components:
           type: integer
           description: Transaction index within the block
         traces:
-          type: array
+          type: [array, "null"]
           items:
-            $ref: "#/components/schemas/ActionTrace"
-          description: Action traces (if requested)
+            $ref: "#/components/schemas/TransactionActionTrace"
+          description: Action traces, or null when traces is false
         trx:
           type: object
           description: Full transaction data
@@ -333,7 +362,7 @@ components:
         results:
           $ref: "#/components/schemas/TransactionStatusResponse"
 
-    ActionTrace:
+    TransactionActionTrace:
       type: object
       properties:
         action_ordinal:

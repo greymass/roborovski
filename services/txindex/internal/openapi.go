@@ -25,6 +25,7 @@ func InitOpenAPI(version string) error {
 }
 
 var registeredRoutes = map[string][]string{
+	"/health":                            {"GET"},
 	"/v1/history/get_transaction":        {"GET", "POST"},
 	"/v1/history/get_transaction_status": {"GET", "POST"},
 	"/transaction/{id}":                  {"GET"},

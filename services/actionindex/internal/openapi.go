@@ -25,10 +25,11 @@ func InitOpenAPI(version string) error {
 }
 
 var registeredRoutes = map[string][]string{
+	"/health":                     {"GET"},
 	"/v1/history/get_actions":     {"GET", "POST"},
-	"/account/{account}/activity": {"GET"},
-	"/account/{account}/usage":    {"GET"},
-	"/account/{account}/log":      {"GET"},
+	"/account/{account}/activity": {"GET", "POST"},
+	"/account/{account}/usage":    {"GET", "POST"},
+	"/account/{account}/log":      {"GET", "POST"},
 	"/account/{account}/stats":    {"GET"},
 	"/action/{seq}":               {"GET"},
 }

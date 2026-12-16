@@ -5,7 +5,7 @@ info:
   version: 1.0.0
 
 servers:
-  - url: http://localhost:9600
+  - url: http://localhost:9410
     description: Default local server
 
 tags:
@@ -19,6 +19,29 @@ tags:
     description: Internal state inspection (requires --debug-endpoints)
 
 paths:
+  /health:
+    get:
+      operationId: getActionHealth
+      summary: Check index readiness
+      responses:
+        "200":
+          description: The index can serve queries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+        "503":
+          description: The index cannot serve queries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /v1/history/get_actions:
     get:
       operationId: getActionsQuery
@@ -66,8 +89,7 @@ paths:
           required: false
           schema:
             type: boolean
-            default: true
-          description: Decode action data using ABI
+          description: Decode with a verified ABI cache. Omit to allow raw data when the cache is unavailable.
       responses:
         "200":
           description: Actions found
@@ -76,13 +98,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/GetActionsResponse"
         "400":
-          description: Bad request. An offset outside -100 to 100, or one that is not an integer, returns an error beginning with invalid_limit.
+          description: Bad request. An offset outside -100 to 100, or one that is not an integer, returns an error beginning with invalid_limit. Explicit decoding without a verifiable ABI source returns decode_unavailable.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
-          description: Service unavailable (syncing)
+          description: The index is syncing or the requested ABI cache failed verification.
           content:
             application/json:
               schema:
@@ -110,7 +132,8 @@ paths:
                   default: -1
                   description: Starting position (-1 = end)
                 offset:
-                  type: integer
+                  type: [integer, string]
+                  pattern: '^[+-]?0*([0-9]{1,2}|100)$'
                   default: -20
                   minimum: -100
                   maximum: 100
@@ -123,8 +146,7 @@ paths:
                   description: Filter by action (requires contract)
                 decode:
                   type: boolean
-                  default: true
-                  description: Decode action data using ABI
+                  description: Decode with a verified ABI cache. Omit to allow raw data when the cache is unavailable.
       responses:
         "200":
           description: Actions found
@@ -133,13 +155,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/GetActionsResponse"
         "400":
-          description: Bad request. An offset outside -100 to 100, or one that is not an integer, returns an error beginning with invalid_limit.
+          description: Bad request. An offset outside -100 to 100, or one that is not an integer, returns an error beginning with invalid_limit. Explicit decoding without a verifiable ABI source returns decode_unavailable.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
-          description: Service unavailable (syncing)
+          description: The index is syncing or the requested ABI cache failed verification.
           content:
             application/json:
               schema:
@@ -220,8 +242,7 @@ paths:
           required: false
           schema:
             type: boolean
-            default: true
-          description: Decode action data using ABI
+          description: Decode with a verified ABI cache. Omit to allow raw data when the cache is unavailable.
         - name: trace
           in: query
           required: false
@@ -237,13 +258,49 @@ paths:
               schema:
                 $ref: "#/components/schemas/AccountActivityResponse"
         "400":
-          description: Bad request. A limit outside 1 to 100, or one that is not an integer, returns code invalid_limit.
+          description: Bad request. A limit outside 1 to 100, or one that is not an integer, returns code invalid_limit. Explicit decoding without a verifiable ABI source returns decode_unavailable.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AccountActivityErrorResponse"
         "503":
-          description: Service unavailable (syncing)
+          description: The index is syncing or the requested ABI cache failed verification.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountActivityErrorResponse"
+    post:
+      operationId: getAccountActivityPost
+      summary: Get account activity (POST)
+      tags:
+        - Account History
+      parameters:
+        - name: account
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Account name
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccountPageRequest"
+      responses:
+        "200":
+          description: Activity found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountActivityResponse"
+        "400":
+          description: Bad request. A limit outside 1 to 100, or one that is not an integer, returns code invalid_limit. Explicit decoding without a verifiable ABI source returns decode_unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountActivityErrorResponse"
+        "503":
+          description: The index is syncing or the requested ABI cache failed verification.
           content:
             application/json:
               schema:
@@ -319,6 +376,12 @@ paths:
             type: string
             format: date
           description: Date range end (YYYY-MM-DD)
+        - name: decode
+          in: query
+          required: false
+          schema:
+            type: boolean
+          description: Decode with a verified ABI cache. Omit to allow raw data when the cache is unavailable.
         - name: trace
           in: query
           required: false
@@ -334,13 +397,49 @@ paths:
               schema:
                 $ref: "#/components/schemas/AccountUsageResponse"
         "400":
-          description: Bad request. A limit outside 1 to 100, or one that is not an integer, returns code invalid_limit.
+          description: Bad request. A limit outside 1 to 100, or one that is not an integer, returns code invalid_limit. Explicit decoding without a verifiable ABI source returns decode_unavailable.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AccountActivityErrorResponse"
         "503":
-          description: Service unavailable (syncing)
+          description: The index is syncing or the requested ABI cache failed verification.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountActivityErrorResponse"
+    post:
+      operationId: getAccountUsagePost
+      summary: Get account resource usage (POST)
+      tags:
+        - Account History
+      parameters:
+        - name: account
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Account name
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccountPageRequest"
+      responses:
+        "200":
+          description: Usage entries found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountUsageResponse"
+        "400":
+          description: Bad request. A limit outside 1 to 100, or one that is not an integer, returns code invalid_limit. Explicit decoding without a verifiable ABI source returns decode_unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountActivityErrorResponse"
+        "503":
+          description: The index is syncing or the requested ABI cache failed verification.
           content:
             application/json:
               schema:
@@ -421,8 +520,7 @@ paths:
           required: false
           schema:
             type: boolean
-            default: true
-          description: Decode action data using ABI
+          description: Decode with a verified ABI cache. Omit to allow raw data when the cache is unavailable.
         - name: trace
           in: query
           required: false
@@ -438,13 +536,49 @@ paths:
               schema:
                 $ref: "#/components/schemas/AccountLogResponse"
         "400":
-          description: Bad request. A limit outside 1 to 100, or one that is not an integer, returns code invalid_limit.
+          description: Bad request. A limit outside 1 to 100, or one that is not an integer, returns code invalid_limit. Explicit decoding without a verifiable ABI source returns decode_unavailable.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AccountActivityErrorResponse"
         "503":
-          description: Service unavailable (syncing)
+          description: The index is syncing or the requested ABI cache failed verification.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountActivityErrorResponse"
+    post:
+      operationId: getAccountLogPost
+      summary: Get account action log (POST)
+      tags:
+        - Account History
+      parameters:
+        - name: account
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Account name
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccountPageRequest"
+      responses:
+        "200":
+          description: Log entries found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountLogResponse"
+        "400":
+          description: Bad request. A limit outside 1 to 100, or one that is not an integer, returns code invalid_limit. Explicit decoding without a verifiable ABI source returns decode_unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountActivityErrorResponse"
+        "503":
+          description: The index is syncing or the requested ABI cache failed verification.
           content:
             application/json:
               schema:
@@ -511,8 +645,7 @@ paths:
           required: false
           schema:
             type: boolean
-            default: true
-          description: Decode action data using ABI
+          description: Decode with a verified ABI cache. Omit to allow raw data when the cache is unavailable.
       responses:
         "200":
           description: Action found
@@ -521,7 +654,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ActionLookupResponse"
         "400":
-          description: Invalid sequence number
+          description: Invalid sequence number or explicit decoding without a verifiable ABI source (decode_unavailable)
           content:
             application/json:
               schema:
@@ -534,6 +667,12 @@ paths:
                 $ref: "#/components/schemas/AccountActivityErrorResponse"
         "500":
           description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountActivityErrorResponse"
+        "503":
+          description: The requested ABI cache failed verification.
           content:
             application/json:
               schema:
@@ -869,6 +1008,41 @@ paths:
 
 components:
   schemas:
+    AccountPageRequest:
+      type: object
+      properties:
+        limit:
+          type: [integer, string]
+          default: 20
+          minimum: 1
+          maximum: 100
+          pattern: '^[+]?0*([1-9][0-9]?|100)$'
+        order:
+          type: string
+          default: desc
+          enum: [asc, desc]
+        cursor:
+          type: string
+        contract:
+          type: string
+        action:
+          type: string
+        date:
+          type: string
+          format: date
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+        decode:
+          type: boolean
+          description: Decode with a verified ABI cache. Omit to allow raw data when the cache is unavailable.
+        trace:
+          type: boolean
+          default: false
+
     GetActionsResponse:
       type: object
       required:
