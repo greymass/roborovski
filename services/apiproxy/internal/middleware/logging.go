@@ -1,9 +1,10 @@
 package middleware
 
 import (
-	"log"
 	"net/http"
 	"time"
+
+	"github.com/greymass/roborovski/libraries/logger"
 )
 
 type responseWriter struct {
@@ -37,7 +38,7 @@ func LoggingMiddleware(next http.Handler) http.Handler {
 		duration := time.Since(start)
 		ip := GetRealIP(r)
 
-		log.Printf("%s %s %s - %d - %dms - %d bytes",
+		logger.Printf("http", "%s %s %s - %d - %dms - %d bytes",
 			ip,
 			r.Method,
 			r.URL.Path,
