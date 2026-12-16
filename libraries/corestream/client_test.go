@@ -475,6 +475,28 @@ func TestClientServer_Connection(t *testing.T) {
 	}
 }
 
+func TestServerDisconnectDuringBlockWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := NewServer(newMockBlockProvider(1, 2), ServerConfig{HeartbeatInterval: time.Second})
+		defer server.Close()
+		conn, peer := net.Pipe()
+		go server.handleConnection(conn)
+		if err := WriteMessage(peer, MsgTypeRequest, EncodeRequestMessage(&RequestMessage{StartBlock: 1})); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if got := server.GetStats().ClientCount; got != 1 {
+			t.Fatalf("clients during replay = %d, want 1", got)
+		}
+
+		peer.Close()
+		synctest.Wait()
+		if got := server.GetStats().ClientCount; got != 0 {
+			t.Fatalf("clients after disconnect = %d, want 0", got)
+		}
+	})
+}
+
 func TestClientServer_NextBlock(t *testing.T) {
 	provider := newMockBlockProvider(1, 100)
 	cfg := ServerConfig{

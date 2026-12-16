@@ -219,7 +219,7 @@ func (s *Server) clientSendLoop(client *streamClient) {
 	for {
 		select {
 		case <-s.closeChan:
-			client.disconnectReason = "server shutdown"
+			client.setDisconnectReason("server shutdown")
 			return
 		case <-client.closeChan:
 			return
@@ -230,13 +230,13 @@ func (s *Server) clientSendLoop(client *streamClient) {
 			}
 			err := WriteMessage(client.conn, MsgTypeHeartbeat, EncodeHeartbeatMessage(hb))
 			if err != nil {
-				client.disconnectReason = fmt.Sprintf("heartbeat write error: %v", err)
+				client.setDisconnectReason(fmt.Sprintf("heartbeat write error: %v", err))
 				return
 			}
 		case msg := <-client.sendChan:
 			err := WriteMessage(client.conn, MsgTypeBlock, EncodeBlockMessage(msg))
 			if err != nil {
-				client.disconnectReason = fmt.Sprintf("block write error: %v", err)
+				client.setDisconnectReason(fmt.Sprintf("block write error: %v", err))
 				return
 			}
 			client.blocksSent.Add(1)
@@ -254,13 +254,13 @@ func (s *Server) clientRecvLoop(client *streamClient) {
 		if err != nil {
 			if !client.closed.Load() {
 				if strings.Contains(err.Error(), "use of closed") {
-					client.disconnectReason = "connection closed"
+					client.setDisconnectReason("connection closed")
 				} else if strings.Contains(err.Error(), "timeout") || strings.Contains(err.Error(), "deadline") {
-					client.disconnectReason = "read timeout (60s)"
+					client.setDisconnectReason("read timeout (60s)")
 				} else if strings.Contains(err.Error(), "EOF") {
-					client.disconnectReason = "client closed connection"
+					client.setDisconnectReason("client closed connection")
 				} else {
-					client.disconnectReason = fmt.Sprintf("read error: %v", err)
+					client.setDisconnectReason(fmt.Sprintf("read error: %v", err))
 				}
 			}
 			client.closeOnce()
@@ -436,7 +436,9 @@ func (s *Server) removeClient(client *streamClient, reason string) {
 
 	client.conn.Close()
 
+	client.mu.Lock()
 	finalReason := client.disconnectReason
+	client.mu.Unlock()
 	if finalReason == "" {
 		finalReason = reason
 	}
@@ -450,6 +452,12 @@ func (s *Server) removeClient(client *streamClient, reason string) {
 
 	logger.Printf("stream", "Client %d disconnected: %s (sent %d blocks in %v, %.0f BPS, %d/%d clients remain)",
 		client.id, finalReason, blocksSent, uptime, bps, clientCount, s.config.MaxClients)
+}
+
+func (c *streamClient) setDisconnectReason(reason string) {
+	c.mu.Lock()
+	c.disconnectReason = reason
+	c.mu.Unlock()
 }
 
 func (c *streamClient) closeOnce() {
