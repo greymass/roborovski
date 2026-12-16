@@ -65,6 +65,9 @@ func main() {
 	logger.Printf("startup", "Storage:")
 	logger.Printf("startup", "  index-storage: %s", cfg.IndexPath)
 	logger.Printf("startup", "  history-source: %s", cfg.HistorySource)
+	if cfg.SyncSource != "" {
+		logger.Printf("startup", "  sync-source: %s", cfg.SyncSource)
+	}
 	if cfg.ABIPath != "" {
 		logger.Printf("startup", "  abi-source: %s", cfg.ABIPath)
 	} else {
@@ -145,72 +148,17 @@ func main() {
 	logger.Printf("startup", "Index state: mode=%s lastIndexed=%d lastMerged=%d bulkRuns=%d bulkLastBlock=%d",
 		meta.Mode, meta.LastIndexedBlock, meta.LastMergedBlock, meta.BulkRunCount, meta.BulkLastBlock)
 
-	_, chainLIB, err := reader.GetStateProps(true)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	blockSource, err := idx.OpenBlockSource(ctx, cfg)
+	if err == context.Canceled {
+		logger.Printf("startup", "Bulk sync interrupted. Restart to continue.")
+		return
+	}
 	if err != nil {
-		logger.Fatal("Failed to get chain state: %v", err)
+		logger.Fatal("Failed to start sync: %v", err)
 	}
-	logger.Printf("startup", "Chain state: LIB=%d", chainLIB)
-
-	if meta.Mode == "bulk" {
-		startBlock := meta.LastIndexedBlock + 1
-		if meta.BulkLastBlock > 0 {
-			startBlock = meta.BulkLastBlock + 1
-		}
-
-		if startBlock == 1 {
-			startBlock = 2
-			if first, ok := reader.FindFirstAvailableBlock(startBlock); ok && first > startBlock {
-				startBlock = first
-			}
-		}
-
-		if startBlock <= chainLIB {
-			logger.Printf("startup", "Starting bulk sync from block %d to %d", startBlock, chainLIB)
-			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-			defer stop()
-
-			bulkIndexer := internal.NewBulkIndexer(idx, reader, cfg)
-			if err := bulkIndexer.ProcessRange(ctx, startBlock, chainLIB); err != nil {
-				logger.Fatal("Bulk sync failed: %v", err)
-			}
-
-			if ctx.Err() != nil {
-				logger.Printf("startup", "Bulk sync interrupted, saving progress...")
-				idx.SaveMeta()
-				logger.Printf("startup", "Progress saved. Restart to continue.")
-				return
-			}
-
-			if err := bulkIndexer.Finalize(); err != nil {
-				logger.Fatal("Bulk sync finalize failed: %v", err)
-			}
-			idx.SetMode("live")
-			idx.SaveMeta()
-			logger.Printf("startup", "Bulk sync complete, switching to live mode")
-
-			stop()
-		} else {
-			logger.Printf("startup", "Bulk sync already complete, finalizing...")
-			bulkIndexer := internal.NewBulkIndexer(idx, reader, cfg)
-			if err := bulkIndexer.Finalize(); err != nil {
-				logger.Fatal("Bulk sync finalize failed: %v", err)
-			}
-			idx.SetMode("live")
-			idx.SaveMeta()
-			logger.Printf("startup", "Finalize complete, switching to live mode")
-		}
-	}
-
-	meta = idx.GetMeta()
-	startBlock := meta.LastIndexedBlock + 1
-	if startBlock == 1 {
-		startBlock = 2
-	}
-
-	reader.SetCurrentBlock(startBlock)
-
-	blockSource := internal.NewPollingBlockSource(reader, startBlock)
-	logger.Printf("startup", "Using polling sync (100ms interval)")
+	defer blockSource.Close()
 
 	liveSyncer := internal.NewLiveSyncer(idx, blockSource, cfg)
 	if err := liveSyncer.Start(); err != nil {
@@ -263,11 +211,8 @@ func main() {
 		logger.Printf("startup", "Metrics server listening on %s", cfg.MetricsListen)
 	}
 
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-
 	logger.Printf("startup", "Service running. Press Ctrl+C to stop.")
-	<-sigChan
+	<-ctx.Done()
 
 	logger.Printf("startup", "Shutting down...")
 	liveSyncer.Stop()

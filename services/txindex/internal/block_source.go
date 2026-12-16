@@ -12,10 +12,35 @@ type BlockData struct {
 }
 
 type BlockSource interface {
-	GetNextBlock() (*BlockData, error)
 	GetNextBlockWithTimeout(timeout time.Duration) (*BlockData, error)
 	GetStateProps() (head, lib uint32, err error)
 	Close() error
+}
+
+type transactionStream interface {
+	NextBlockTrxIDsWithTimeout(time.Duration) (uint32, []string, error)
+	GetStateProps(bool) (uint32, uint32, error)
+	Close() error
+}
+
+type streamBlockSource struct {
+	reader transactionStream
+}
+
+func (s *streamBlockSource) GetNextBlockWithTimeout(timeout time.Duration) (*BlockData, error) {
+	num, ids, err := s.reader.NextBlockTrxIDsWithTimeout(timeout)
+	if err != nil || num == 0 {
+		return nil, err
+	}
+	return &BlockData{BlockNum: num, TrxIDs: ids}, nil
+}
+
+func (s *streamBlockSource) GetStateProps() (uint32, uint32, error) {
+	return s.reader.GetStateProps(true)
+}
+
+func (s *streamBlockSource) Close() error {
+	return s.reader.Close()
 }
 
 type PollingBlockSource struct {

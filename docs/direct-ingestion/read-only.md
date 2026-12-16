@@ -66,7 +66,9 @@ actionindex and txindex expose `actionindex_indexed_head_block` and `txindex_ind
 
 ## Consumers
 
-actionindex and txindex read core storage and the ABI cache directly, or follow corestream (actionindex through `--sync-source`, txindex through a `stream://` history source). Both work unchanged in plugin mode once they run the release's binaries, which bound every read by `control/published`. Reading files directly, each takes core storage, the ABI cache and its own index directory:
+For actionindex and txindex, set `--history-source` to local core storage or a coreindex HTTP endpoint for lookups. To follow corestream, set `--sync-source` to a stream address such as `stream://localhost:9401`. Coreindex replays blocks from the requested start and continues with live blocks. HTTP history requires a stream.
+
+With local history and no `--sync-source`, both indexers catch up from slices and then poll for blocks. In plugin mode, both limit local reads to the head in `control/published`.
 
 ```bash
 actionindex --history-source /data/roborovski/core --abi-source /data/roborovski/core/abis --index-storage /data/roborovski/actionindex

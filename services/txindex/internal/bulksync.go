@@ -69,8 +69,6 @@ func NewBulkIndexer(idx *TrxIndex, reader corereader.Reader, config *Config) *Bu
 		config:        config,
 		bufferLimit:   bufferLimit,
 		tempDir:       filepath.Join(idx.basePath, "temp"),
-		activeBuffer:  make([]WALEntry, 0, bufferLimit),
-		flushBuffer:   make([]WALEntry, 0, bufferLimit),
 		activeBuffNum: 1,
 		flushDone:     make(chan struct{}),
 		timing:        timing,
@@ -232,6 +230,8 @@ func (b *BulkIndexer) ProcessRange(ctx context.Context, startBlock, endBlock uin
 		defer b.timing.Stop()
 	}
 
+	b.activeBuffer = make([]WALEntry, 0, b.bufferLimit)
+	b.flushBuffer = make([]WALEntry, 0, b.bufferLimit)
 	b.startFlushWorker()
 	defer b.stopFlushWorker()
 
@@ -634,15 +634,18 @@ func (b *BulkIndexer) Finalize() error {
 		return err.(error)
 	}
 
-	for i := range b.runCount {
-		runPath := filepath.Join(b.tempDir, fmt.Sprintf("run_%06d.tmp", i))
-		os.Remove(runPath)
-	}
-
 	b.idx.ClearBulkProgress()
+	if b.lastBlock > b.idx.LastIndexedBlock() {
+		b.idx.SetLastIndexedBlock(b.lastBlock)
+	}
 	b.idx.SetLastMergedBlock(b.lastBlock)
 	b.idx.SetMode("live")
-	b.idx.SaveMeta()
+	if err := b.idx.SaveMeta(); err != nil {
+		return err
+	}
+	for _, path := range runPaths {
+		os.Remove(path)
+	}
 
 	logger.Printf("sync", "Merge complete: %s entries across %d partitions", logger.FormatCount(int64(entriesWritten)), len(partitionBuffers))
 	return nil

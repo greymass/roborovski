@@ -12,7 +12,8 @@ type Config struct {
 	BulkBufferMB     int      `name:"bulk-buffer-mb" default:"3072" min:"1" max:"8796093022207" help:"Total memory in MB for the two bulk sync buffers, split evenly"`
 	Debug            bool     `help:"Enable debug logging (all categories)"`
 	GOGC             int      `name:"gogc" default:"100" min:"0" help:"Go GC target percentage; 0 leaves Go's own setting (the GOGC environment variable, or 100)"`
-	HistorySource    string   `name:"history-source" required:"true" help:"History source (local path, http://, http+unix://, or stream://)"`
+	HistorySource    string   `name:"history-source" required:"true" help:"Local coreindex directory or HTTP URL for queries. HTTP requires a stream:// sync-source."`
+	SyncSource       string   `name:"sync-source" help:"Use stream:// for replay and live blocks. Omit to sync from local history slices in bulk and then poll."`
 	IndexPath        string   `name:"index-storage" required:"true" default:"./txindex" help:"Path to transaction index directory"`
 	HTTPListen       string   `name:"http-listen" default:":9430" help:"HTTP API TCP address ('none' to disable)"`
 	HTTPSocket       string   `name:"http-socket" default:"./txindex.sock" help:"HTTP API Unix socket ('none' to disable)"`
