@@ -235,7 +235,7 @@ func main() {
 		logger.Fatal("Failed to create indexes: %v", err)
 	}
 
-	if cfg.ReadOnly {
+	if cfg.ReadOnly || strings.HasPrefix(cfg.SyncSource, "stream://") {
 		indexes.SetBulkMode(false)
 	}
 	promauto.NewGaugeFunc(prometheus.GaugeOpts{
@@ -255,10 +255,7 @@ func main() {
 	var syncReader corereader.Reader
 	var queryReader corereader.Reader
 
-	if strings.HasPrefix(cfg.HistorySource, "stream://") {
-		logger.Fatal("history-source cannot be a stream:// URL. Use a filesystem path for queries, and set sync-source for streaming.")
-	}
-	if strings.HasPrefix(cfg.HistorySource, "http://") || strings.HasPrefix(cfg.HistorySource, "https://") {
+	if isHTTPSource(cfg.HistorySource) {
 		logger.Warning("history-source is an HTTP URL. This will be slower than a direct filesystem path.")
 	}
 

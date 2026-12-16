@@ -3,9 +3,9 @@ package internal
 type Config struct {
 	// Storage paths
 	ABISource     string `name:"abi-source" help:"Path to the ABI cache; actions are decoded only when history-source is a local store with a manifest"`
-	HistorySource string `name:"history-source" required:"true" help:"Path to sliced history data (queries always read from here)"`
+	HistorySource string `name:"history-source" required:"true" help:"Local coreindex directory or HTTP URL for queries. HTTP requires a stream:// sync-source."`
 	IndexStorage  string `name:"index-storage" required:"true" default:"./actionindex.db" help:"Path to Pebble index database"`
-	SyncSource    string `name:"sync-source" help:"Optional sync source (stream:// or http://). If set, uses this for syncing while history-source is used for queries."`
+	SyncSource    string `name:"sync-source" help:"Use stream:// for replay and live blocks or a local directory for bulk catch-up. Defaults to the local history-source."`
 
 	// Database maintenance
 	Inspect   bool `help:"Inspect Pebble database on disk and report format/version info, then exit"`
