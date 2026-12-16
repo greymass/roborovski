@@ -134,7 +134,7 @@ func main() {
 	logger.Printf("startup", "Indexing:")
 	logger.Printf("startup", "  workers: %d", cfg.Workers)
 	logger.Printf("startup", "  compactors: %d", cfg.Compactors)
-	logger.Printf("startup", "  pebble-cache-size: %d MB", cfg.PebbleCacheSizeMB)
+	logger.Printf("startup", "  pebble-cache-size-mb: %d MB", cfg.PebbleCacheSizeMB)
 	logger.Printf("startup", "  blockindex-cache: %v", cfg.BlockIndexCache)
 	logger.Printf("startup", "  lru-cache-slices: %d", cfg.LRUCacheSlices)
 	logger.Printf("startup", "  gogc: %d", cfg.GOGC)
@@ -148,10 +148,10 @@ func main() {
 	}
 
 	logger.Printf("startup", "API:")
-	if cfg.HTTPListen != "none" {
+	if cfg.HTTPListen != "" && cfg.HTTPListen != "none" {
 		logger.Printf("startup", "  http-listen: %s", cfg.HTTPListen)
 	}
-	if cfg.HTTPSocket != "none" {
+	if cfg.HTTPSocket != "" && cfg.HTTPSocket != "none" {
 		logger.Printf("startup", "  http-socket: %s", cfg.HTTPSocket)
 	}
 	logger.Printf("startup", "  omit-null-fields: %v", cfg.OmitNullFields)
@@ -329,11 +329,11 @@ func main() {
 	})
 	httpServer := &http.Server{Handler: rpcMux}
 
-	if cfg.HTTPListen != "none" {
+	if cfg.HTTPListen != "" && cfg.HTTPListen != "none" {
 		tcpListener := server.SocketListen(cfg.HTTPListen)
 		go httpServer.Serve(tcpListener)
 	}
-	if cfg.HTTPSocket != "none" {
+	if cfg.HTTPSocket != "" && cfg.HTTPSocket != "none" {
 		unixListener := server.SocketListen(cfg.HTTPSocket)
 		go httpServer.Serve(unixListener)
 	}
@@ -365,7 +365,7 @@ func main() {
 		}
 		broadcaster = internal.NewActionBroadcaster()
 
-		if cfg.StreamListen != "none" || cfg.StreamSocket != "none" {
+		if (cfg.StreamListen != "" && cfg.StreamListen != "none") || (cfg.StreamSocket != "" && cfg.StreamSocket != "none") {
 			var baseReader corereader.BaseReader
 			if unwrapper, ok := queryReader.(interface {
 				GetBaseReader() corereader.BaseReader
@@ -383,12 +383,12 @@ func main() {
 				cfg.StreamMaxCatchups,
 			)
 
-			if cfg.StreamSocket != "none" {
+			if cfg.StreamSocket != "" && cfg.StreamSocket != "none" {
 				if err := streamServer.StartTCP(cfg.StreamSocket); err != nil {
 					logger.Fatal("Failed to start streaming TCP server: %v", err)
 				}
 			}
-			if cfg.StreamListen != "none" {
+			if cfg.StreamListen != "" && cfg.StreamListen != "none" {
 				if err := streamServer.StartWebSocket(cfg.StreamListen); err != nil {
 					logger.Fatal("Failed to start streaming WebSocket server: %v", err)
 				}

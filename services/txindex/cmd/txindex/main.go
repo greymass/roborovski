@@ -62,24 +62,24 @@ func main() {
 	}
 
 	logger.Printf("startup", "Storage:")
-	logger.Printf("startup", "  index-path: %s", cfg.IndexPath)
+	logger.Printf("startup", "  index-storage: %s", cfg.IndexPath)
 	logger.Printf("startup", "  history-source: %s", cfg.HistorySource)
 	if cfg.ABIPath != "" {
-		logger.Printf("startup", "  abi-path: %s", cfg.ABIPath)
+		logger.Printf("startup", "  abi-source: %s", cfg.ABIPath)
 	} else {
-		logger.Printf("startup", "  abi-path: (not set, action data will not be decoded)")
+		logger.Printf("startup", "  abi-source: (not set, action data will not be decoded)")
 	}
 
 	logger.Printf("startup", "Indexing:")
 	logger.Printf("startup", "  workers: %d", cfg.Workers)
-	logger.Printf("startup", "  block-cache-mb: %d", cfg.BlockCacheMB)
+	logger.Printf("startup", "  block-cache-size-mb: %d", cfg.BlockCacheMB)
 	logger.Printf("startup", "  lru-cache-slices: %d", cfg.LRUCacheSlices)
 
 	logger.Printf("startup", "API:")
-	if cfg.HTTPListen != "none" {
+	if cfg.HTTPListen != "" && cfg.HTTPListen != "none" {
 		logger.Printf("startup", "  http-listen: %s", cfg.HTTPListen)
 	}
-	if cfg.HTTPSocket != "none" {
+	if cfg.HTTPSocket != "" && cfg.HTTPSocket != "none" {
 		logger.Printf("startup", "  http-socket: %s", cfg.HTTPSocket)
 	}
 
@@ -229,7 +229,7 @@ func main() {
 
 	rpcServer := internal.NewRPCServer(idx, reader, abis, cfg)
 
-	if cfg.HTTPListen != "none" {
+	if cfg.HTTPListen != "" && cfg.HTTPListen != "none" {
 		tcpListener := server.SocketListen(cfg.HTTPListen)
 		defer tcpListener.Close()
 		go func() {
@@ -239,7 +239,7 @@ func main() {
 			}
 		}()
 	}
-	if cfg.HTTPSocket != "none" {
+	if cfg.HTTPSocket != "" && cfg.HTTPSocket != "none" {
 		unixListener := server.SocketListen(cfg.HTTPSocket)
 		defer unixListener.Close()
 		go func() {
