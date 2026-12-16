@@ -225,18 +225,23 @@ func (s *Syncer) SyncActions(processor Processor, startBlock uint32) error {
 	liveActionCount := 0
 	liveNotifCount := 0
 
+	stream, ok := s.reader.(StreamingReader)
+	streaming := ok && stream.IsStreaming()
+	useBulk := func(lib uint32) bool {
+		return !streaming && s.currentBlock < lib && lib-s.currentBlock > s.config.BulkThreshold
+	}
+
 	var initialLib uint32
 	if s.reader != nil {
 		_, initialLib, _ = s.reader.GetStateProps(true)
 	} else {
 		_, initialLib, _ = s.baseReader.GetStateProps(true)
 	}
-	initialBulkMode := s.currentBlock+s.config.BulkThreshold < initialLib
-	if !initialBulkMode {
+	if !useBulk(initialLib) {
 		if err := processor.Flush(); err != nil {
 			return fmt.Errorf("initial flush: %w", err)
 		}
-		logger.Printf("sync", "Already caught up at startup (block %d, LIB %d) - transitioned to live mode", s.currentBlock, initialLib)
+		logger.Printf("sync", "Starting block-by-block sync at block %d (LIB %d)", s.currentBlock, initialLib)
 	}
 
 	for {
@@ -257,9 +262,7 @@ func (s *Syncer) SyncActions(processor Processor, startBlock uint32) error {
 			return fmt.Errorf("getting state props: %w", err)
 		}
 
-		bulkMode := s.currentBlock+s.config.BulkThreshold < lib
-
-		if bulkMode {
+		if useBulk(lib) {
 			lastLiveLogTime = time.Now()
 			lastLiveLogBlock = s.currentBlock
 			liveActionCount = 0
@@ -285,11 +288,9 @@ func (s *Syncer) SyncActions(processor Processor, startBlock uint32) error {
 			continue
 		}
 
-		if s.currentBlock > lib {
-			if sr, ok := s.reader.(StreamingReader); !ok || !sr.IsStreaming() {
-				time.Sleep(100 * time.Millisecond)
-				continue
-			}
+		if !streaming && s.currentBlock > lib {
+			time.Sleep(100 * time.Millisecond)
+			continue
 		}
 
 		var notifs []RawBlock
