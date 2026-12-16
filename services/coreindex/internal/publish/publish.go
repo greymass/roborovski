@@ -61,6 +61,9 @@ type Publisher struct {
 }
 
 func Open(cfg Config) (*Publisher, error) {
+	if cfg.CoreRoot == "" || cfg.ABIRoot == "" {
+		return nil, errors.New("core storage and the ABI cache require nonempty paths")
+	}
 	var err error
 	if cfg.CoreRoot, err = filepath.Abs(cfg.CoreRoot); err != nil {
 		return nil, err
@@ -108,6 +111,13 @@ func (p *Publisher) Adopting() bool { return p.adopt }
 
 func (p *Publisher) load() error {
 	if p.cfg.Erase {
+		if p.cfg.ChainID != ([32]byte{}) {
+			for _, root := range []string{p.cfg.CoreRoot, p.cfg.ABIRoot} {
+				if err := CheckStoreChain(root, p.cfg.ChainID); err != nil {
+					return err
+				}
+			}
+		}
 		if err := eraseRoot(p.cfg.CoreRoot, p.cfg.ABIRoot); err != nil {
 			return err
 		}
@@ -178,13 +188,12 @@ func checkChain(core *coremanifest.Binding, chain [32]byte) error {
 	return nil
 }
 
-// CheckStoreChain refuses a core root whose binding records a chain other than chain, without taking the writer lock.
-func CheckStoreChain(coreRoot string, chain [32]byte) error {
-	core, err := readBinding(coreRoot)
-	if err != nil || core == nil {
+func CheckStoreChain(root string, chain [32]byte) error {
+	binding, err := readBinding(root)
+	if err != nil || binding == nil {
 		return err
 	}
-	return checkChain(core, chain)
+	return checkChain(binding, chain)
 }
 
 func readBinding(root string) (*coremanifest.Binding, error) {

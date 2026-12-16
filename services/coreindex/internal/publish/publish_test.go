@@ -638,6 +638,34 @@ func TestAdoptionRefusesDamagedTail(t *testing.T) {
 	compareFiles(t, storeFiles(t, core), before)
 }
 
+func TestReplayChecksBothChainsBeforeErasing(t *testing.T) {
+	core, abi := roots(t)
+	cfg := Config{CoreRoot: core, ABIRoot: abi, SliceSpan: span, HeadID: headID, ChainID: [32]byte{1}}
+	p, err := Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	p.Close()
+	cfg.Erase = true
+	cfg.ChainID = [32]byte{2}
+	for _, root := range []string{core, t.TempDir()} {
+		cfg.CoreRoot = root
+		if p, err := Open(cfg); !errors.Is(err, coremanifest.ErrBindingMismatch) {
+			if p != nil {
+				p.Close()
+			}
+			t.Fatalf("replay accepted conflicting chain: %v", err)
+		}
+		cb, ab := bindings(t, core, abi)
+		if cb.ChainID[0] != 1 || ab.ChainID[0] != 1 {
+			t.Fatal("replay changed bindings")
+		}
+	}
+}
+
 func TestEraseKeepsOwnership(t *testing.T) {
 	core, abi := roots(t)
 	e := open(t, core, abi)
