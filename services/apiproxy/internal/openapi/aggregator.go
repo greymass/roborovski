@@ -21,10 +21,11 @@ type RouteConfig struct {
 }
 
 type Aggregator struct {
-	routes      []RouteConfig
-	title       string
-	description string
-	version     string
+	routes         []RouteConfig
+	backendForPath func(string) string
+	title          string
+	description    string
+	version        string
 
 	mu         sync.RWMutex
 	cachedSpec []byte
@@ -32,12 +33,13 @@ type Aggregator struct {
 	cacheTTL   time.Duration
 }
 
-func NewAggregator(title, description, version string, cacheTTL time.Duration) *Aggregator {
+func NewAggregator(title, description, version string, cacheTTL time.Duration, backendForPath func(string) string) *Aggregator {
 	return &Aggregator{
-		title:       title,
-		description: description,
-		version:     version,
-		cacheTTL:    cacheTTL,
+		title:          title,
+		description:    description,
+		version:        version,
+		cacheTTL:       cacheTTL,
+		backendForPath: backendForPath,
 	}
 }
 
@@ -97,8 +99,10 @@ func (a *Aggregator) GetSpec(ctx context.Context) ([]byte, error) {
 }
 
 func (a *Aggregator) buildSpec(ctx context.Context) ([]byte, error) {
-	backendSpecs := a.fetchBackendSpecs(ctx)
+	return a.mergeSpecs(a.fetchBackendSpecs(ctx))
+}
 
+func (a *Aggregator) mergeSpecs(backendSpecs map[string]map[string]interface{}) ([]byte, error) {
 	merged := map[string]interface{}{
 		"openapi": "3.1.0",
 		"info": map[string]interface{}{
@@ -126,7 +130,7 @@ func (a *Aggregator) buildSpec(ctx context.Context) ([]byte, error) {
 		}
 
 		for specPath, pathItem := range backendPaths {
-			if a.pathMatchesRoute(specPath, route.Path) {
+			if specPath != "/health" && a.backendForPath(specPath) == route.Backend {
 				paths[specPath] = pathItem
 			}
 		}
@@ -208,30 +212,6 @@ func (a *Aggregator) buildSpec(ctx context.Context) ([]byte, error) {
 	return json.MarshalIndent(merged, "", "  ")
 }
 
-func (a *Aggregator) pathMatchesRoute(specPath, routePath string) bool {
-	normalizedSpec := normalizePath(specPath)
-	normalizedRoute := normalizePath(routePath)
-
-	if normalizedSpec == normalizedRoute {
-		return true
-	}
-
-	if strings.HasPrefix(normalizedSpec, normalizedRoute) {
-		remainder := normalizedSpec[len(normalizedRoute):]
-		return remainder == "" || remainder[0] == '/'
-	}
-
-	return false
-}
-
-func normalizePath(p string) string {
-	p = strings.TrimSuffix(p, "/")
-	if !strings.HasPrefix(p, "/") {
-		p = "/" + p
-	}
-	return p
-}
-
 func (a *Aggregator) fetchBackendSpecs(ctx context.Context) map[string]map[string]interface{} {
 	uniqueBackends := make(map[string]struct{})
 	for _, route := range a.routes {
@@ -275,12 +255,13 @@ func (a *Aggregator) fetchSpec(ctx context.Context, backend string) (map[string]
 	if parsedURL.Scheme == "unix" {
 		client = &http.Client{
 			Transport: &http.Transport{
-				DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
-					return net.Dial("unix", parsedURL.Path)
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", parsedURL.Path)
 				},
 			},
 			Timeout: 5 * time.Second,
 		}
+		defer client.CloseIdleConnections()
 		reqURL = "http://unix/openapi.json"
 	} else {
 		client = &http.Client{Timeout: 5 * time.Second}

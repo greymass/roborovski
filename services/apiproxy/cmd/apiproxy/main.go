@@ -91,6 +91,7 @@ func main() {
 		"Unified blockchain history API aggregating multiple backend services",
 		Version,
 		60*time.Second,
+		proxyHandler.BackendForPath,
 	)
 
 	circuitSettings := proxy.CircuitSettings{
