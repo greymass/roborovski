@@ -291,17 +291,17 @@ func TruncateToCommitted(basePath string, span uint32, b CoreBounds) (TruncateRe
 	return report, nil
 }
 
-func checkSliceHeader(dataPath string, span, sliceNum uint32) error {
+func readSliceHeader(dataPath string, span, sliceNum uint32) (*DataLogHeader, error) {
 	hdr, err := ReadDataLogHeader(dataPath)
 	if err != nil {
-		return fmt.Errorf("%s: %w", dataPath, err)
+		return nil, fmt.Errorf("%s: %w", dataPath, err)
 	}
 	start, max := sliceNum*span+1, (sliceNum+1)*span
 	if hdr.BlocksPerSlice != span || hdr.StartBlock != start || hdr.EndBlock != max {
-		return fmt.Errorf("%s header records %d-block slice %d-%d; the store requires %d-block slice %d-%d",
+		return nil, fmt.Errorf("%s header records %d-block slice %d-%d; the store requires %d-block slice %d-%d",
 			dataPath, hdr.BlocksPerSlice, hdr.StartBlock, hdr.EndBlock, span, start, max)
 	}
-	return nil
+	return hdr, nil
 }
 
 // checkCommittedSlice verifies the head slice's geometry and the committed head record, returning the decompressed head block.
@@ -310,7 +310,7 @@ func checkCommittedSlice(dir string, span, sliceNum uint32, b CoreBounds) ([]byt
 		return nil, fmt.Errorf("committed head block %d: manifest names an empty index", b.Head)
 	}
 	dataPath := filepath.Join(dir, "data.log")
-	if err := checkSliceHeader(dataPath, span, sliceNum); err != nil {
+	if _, err := readSliceHeader(dataPath, span, sliceNum); err != nil {
 		return nil, err
 	}
 	indexPath := filepath.Join(dir, "blocks.index")

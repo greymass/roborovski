@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/klauspost/compress/zstd"
 	"github.com/greymass/roborovski/libraries/logger"
+	"github.com/klauspost/compress/zstd"
 )
 
 const (
@@ -435,9 +435,9 @@ func (d *SliceDownloader) extractVerifyAndRebuild(archivePath string, sliceNum u
 func (d *SliceDownloader) rebuildIndices(sliceDir string, sliceNum uint32) (*SliceInfo, error) {
 	dataLogPath := filepath.Join(sliceDir, "data.log")
 
-	header, err := ReadDataLogHeader(dataLogPath)
+	header, err := readSliceHeader(dataLogPath, d.blocksPerSlice, sliceNum)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read header: %w", err)
+		return nil, err
 	}
 
 	reader, err := NewReaderWithHeader(dataLogPath)

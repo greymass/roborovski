@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -37,6 +40,21 @@ func TestParseBlockMetadataTooShort(t *testing.T) {
 	meta := parseBlockMetadata(data)
 	if meta != nil {
 		t.Error("Expected nil for short data")
+	}
+}
+
+func TestDownloaderRefusesWrongSliceSize(t *testing.T) {
+	dir := t.TempDir()
+	d := NewSliceDownloader("https://example.com", dir, 1, 10000, 30, nil)
+	header := NewDataLogHeader(5000, 1, 5000)
+	if err := os.WriteFile(filepath.Join(dir, "data.log"), header.Bytes(), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.rebuildIndices(dir, 0); err == nil || !strings.Contains(err.Error(), "5000-block") {
+		t.Fatalf("expected refusal naming the downloaded size, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "blocks.index")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected index after refusal: %v", err)
 	}
 }
 
