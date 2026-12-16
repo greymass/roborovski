@@ -15,6 +15,7 @@ import (
 const bucketIdleTTL = 10 * time.Minute
 
 type bucket struct {
+	mu       sync.Mutex
 	limiter  *rate.Limiter
 	lastSeen time.Time
 }
@@ -35,7 +36,7 @@ func NewBuckets(perSecond int) *Buckets {
 	}
 }
 
-func (b *Buckets) reserve(client string, now time.Time) (*rate.Reservation, time.Duration) {
+func (b *Buckets) get(client string, now time.Time) *bucket {
 	b.mu.Lock()
 	if now.Sub(b.lastSweep) >= bucketIdleTTL {
 		for key, bk := range b.buckets {
@@ -50,15 +51,19 @@ func (b *Buckets) reserve(client string, now time.Time) (*rate.Reservation, time
 		bk = &bucket{limiter: rate.NewLimiter(b.limit, b.burst)}
 		b.buckets[client] = bk
 	}
-	bk.lastSeen = now
-	b.mu.Unlock()
-
-	res := bk.limiter.ReserveN(now, 1)
-	if delay := res.DelayFrom(now); delay > 0 {
-		res.CancelAt(now)
-		return nil, delay
+	if now.After(bk.lastSeen) {
+		bk.lastSeen = now
 	}
-	return res, 0
+	b.mu.Unlock()
+	return bk
+}
+
+func (b *bucket) wait(now time.Time) time.Duration {
+	missing := 1 - b.limiter.TokensAt(now)
+	if missing <= 0 {
+		return 0
+	}
+	return time.Duration(math.Ceil(missing * float64(time.Second) / float64(b.limiter.Limit())))
 }
 
 func (b *Buckets) size() int {
@@ -81,21 +86,26 @@ func NewRateLimiter(global *Buckets, route RouteBuckets) *RateLimiter {
 
 func (rl *RateLimiter) allow(r *http.Request) (string, time.Duration) {
 	client := ClientBucket(r)
+	global := rl.global.get(client, rl.now())
+	// Check and spend both tokens together for this client.
+	global.mu.Lock()
+	defer global.mu.Unlock()
 	now := rl.now()
-	var routeRes *rate.Reservation
+	var route *bucket
 	if rl.route != nil {
 		if buckets := rl.route(r); buckets != nil {
-			var wait time.Duration
-			if routeRes, wait = buckets.reserve(client, now); routeRes == nil {
-				return "route", wait
+			route = buckets.get(client, now)
+			if delay := route.wait(now); delay > 0 {
+				return "route", delay
 			}
 		}
 	}
-	if _, wait := rl.global.reserve(client, now); wait > 0 {
-		if routeRes != nil {
-			routeRes.CancelAt(now)
-		}
-		return "global", wait
+	if delay := global.wait(now); delay > 0 {
+		return "global", delay
+	}
+	global.limiter.AllowN(now, 1)
+	if route != nil {
+		route.limiter.AllowN(now, 1)
 	}
 	return "", 0
 }

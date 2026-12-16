@@ -79,6 +79,9 @@ func TestGlobalRejectionReturnsRouteToken(t *testing.T) {
 	if rec := hit(h, "/r", "198.51.100.1:1"); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("status %d, want global 429", rec.Code)
 	}
+	if got := route.get("198.51.100.1", c.t).limiter.TokensAt(c.t); got != 2 {
+		t.Fatalf("global rejection left %v route tokens, want 2", got)
+	}
 	c.t = c.t.Add(2 * time.Second)
 	for i := 0; i < 2; i++ {
 		if rec := hit(h, "/r", "198.51.100.1:1"); rec.Code != http.StatusOK {
@@ -102,10 +105,10 @@ func TestRetryAfterRoundsUp(t *testing.T) {
 func TestIdleBucketsEvictedActiveKept(t *testing.T) {
 	b := NewBuckets(1)
 	start := time.Unix(1000, 0)
-	b.reserve("idle", start)
-	b.reserve("busy", start)
+	b.get("idle", start)
+	b.get("busy", start)
 	for m := 1; m <= 12; m++ {
-		b.reserve("busy", start.Add(time.Duration(m)*time.Minute))
+		b.get("busy", start.Add(time.Duration(m)*time.Minute))
 	}
 	if n := b.size(); n != 1 {
 		t.Fatalf("%d buckets, want only busy", n)
@@ -117,7 +120,8 @@ func TestIdleBucketsEvictedActiveKept(t *testing.T) {
 
 func TestConcurrentFirstRequestsShareBucket(t *testing.T) {
 	b := NewBuckets(5)
-	now := time.Unix(1000, 0)
+	c := &clock{t: time.Unix(1000, 0)}
+	h := limited(b, nil, c)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	allowed := 0
@@ -125,7 +129,7 @@ func TestConcurrentFirstRequestsShareBucket(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if res, _ := b.reserve("c", now); res != nil {
+			if hit(h, "/test", "198.51.100.1:1").Code == http.StatusOK {
 				mu.Lock()
 				allowed++
 				mu.Unlock()
@@ -135,5 +139,9 @@ func TestConcurrentFirstRequestsShareBucket(t *testing.T) {
 	wg.Wait()
 	if allowed != 10 {
 		t.Fatalf("%d allowed, want burst of 10", allowed)
+	}
+	c.t = c.t.Add(200 * time.Millisecond)
+	if got := hit(h, "/test", "198.51.100.1:1").Code; got != http.StatusOK {
+		t.Fatalf("first replenished token unavailable after concurrent rejections: %d", got)
 	}
 }
