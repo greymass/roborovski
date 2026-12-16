@@ -45,3 +45,15 @@ func TestValidateProbeOptions(t *testing.T) {
 		t.Errorf("zero late-after: error = %v", err)
 	}
 }
+
+func TestBlockRange(t *testing.T) {
+	if err := checkBlock("start-block", 4294967295); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkBlock("end-block", 4294967296); err == nil || !strings.Contains(err.Error(), "end-block") {
+		t.Fatalf("end-block overflow: %v", err)
+	}
+	if err := validateOptions(1, 1, 4294967296); err == nil || !strings.Contains(err.Error(), "max-blocks") {
+		t.Fatalf("max-blocks overflow: %v", err)
+	}
+}

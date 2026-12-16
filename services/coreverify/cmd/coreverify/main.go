@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -46,17 +47,17 @@ func main() {
 	batchSize := flag.Int("batch-size", 1000, "Blocks per batch in compare mode and with --check-onblock (higher = faster, more memory) (at least 1)")
 	full := flag.Bool("full", false, "Enable full data validation (decompress + parse blocks)")
 	checkOnblock := flag.Bool("check-onblock", false, "Check each block contains an eosio::onblock action")
-	maxBlocks := flag.Int("max-blocks", 0, "Verify whole slices from the first, up to this many blocks and always at least one slice (0 = all)")
+	maxBlocks := flag.Int("max-blocks", 0, "Verify whole slices from the first, up to this many blocks and always at least one slice (0 = all) (at most 4294967295)")
 	outputJSON := flag.Bool("output-json", false, "Output JSON report instead of human-readable")
 	debug := flag.Bool("debug", false, "Enable debug logging")
 	comparePath := flag.String("compare-path", "", "Compare --data-path against this second store instead of validating")
 	abiPath := flag.String("abi-path", "", "ABI cache beside --data-path (compare mode)")
 	compareABIPath := flag.String("compare-abi-path", "", "ABI cache beside --compare-path (compare mode)")
-	startBlock := flag.Uint("start-block", 0, "First block to compare (0 = first block stored in --data-path); block 1, the genesis block, is never stored or required")
-	endBlock := flag.Uint("end-block", 0, "Last block to compare (0 = last block of --data-path)")
+	startBlock := flag.Uint("start-block", 0, "First block to compare (0 = first block stored in --data-path); block 1, the genesis block, is never stored or required (at most 4294967295)")
+	endBlock := flag.Uint("end-block", 0, "Last block to compare (0 = last block of --data-path) (at most 4294967295)")
 	ignoreElapsed := flag.Bool("ignore-elapsed", false, "Compare mode: exclude each action's measured execution time, which differs between any two executions of a block")
 	staleEmptyData := flag.Bool("stale-empty-data", false, "Compare mode: accept an action whose --data-path data is stale where the compare store's is empty, and a block whose data table differs only in unused or reordered entries, as coreindex's trace decoder wrote them, and count each separately")
-	abiSnapshotBlock := flag.Uint("abi-snapshot-block", 0, "Snapshot height whose --compare-abi-path entries are listed for a get_abi check instead of compared")
+	abiSnapshotBlock := flag.Uint("abi-snapshot-block", 0, "Snapshot height whose --compare-abi-path entries are listed for a get_abi check instead of compared (at most 4294967295)")
 	flag.Parse()
 
 	// Validate required flags
@@ -66,7 +67,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := validateOptions(*workers, *batchSize, *maxBlocks); err != nil {
+	if err := errors.Join(
+		validateOptions(*workers, *batchSize, *maxBlocks),
+		checkBlock("start-block", uint64(*startBlock)),
+		checkBlock("end-block", uint64(*endBlock)),
+		checkBlock("abi-snapshot-block", uint64(*abiSnapshotBlock)),
+	); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -14,11 +15,23 @@ func atLeast[T int | time.Duration](name string, value, min T) error {
 }
 
 func validateOptions(workers, batchSize, maxBlocks int) error {
+	if maxBlocks > 0 {
+		if err := checkBlock("max-blocks", uint64(maxBlocks)); err != nil {
+			return err
+		}
+	}
 	return errors.Join(
 		atLeast("workers", workers, 1),
 		atLeast("batch-size", batchSize, 1),
 		atLeast("max-blocks", maxBlocks, 0),
 	)
+}
+
+func checkBlock(name string, n uint64) error {
+	if n > math.MaxUint32 {
+		return fmt.Errorf("invalid value for %s: %d (must be at most %d)", name, n, uint64(math.MaxUint32))
+	}
+	return nil
 }
 
 func validateProbeOptions(duration, poll, late, missing, behind, grace time.Duration, minObservations int) error {
