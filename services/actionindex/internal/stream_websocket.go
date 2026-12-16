@@ -72,9 +72,10 @@ type StreamWebSocketServer struct {
 	clientsMu  sync.RWMutex
 	nextID     atomic.Uint64
 
-	closeChan chan struct{}
-	closed    atomic.Bool
-	wg        sync.WaitGroup
+	ctx    context.Context
+	cancel context.CancelFunc
+	closed atomic.Bool
+	wg     sync.WaitGroup
 }
 
 type wsStreamClient struct {
@@ -85,10 +86,12 @@ type wsStreamClient struct {
 }
 
 func NewStreamWebSocketServer(server *StreamServer) *StreamWebSocketServer {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &StreamWebSocketServer{
-		server:    server,
-		clients:   make(map[uint64]*wsStreamClient),
-		closeChan: make(chan struct{}),
+		server:  server,
+		clients: make(map[uint64]*wsStreamClient),
+		ctx:     ctx,
+		cancel:  cancel,
 	}
 }
 
@@ -126,10 +129,16 @@ func (ws *StreamWebSocketServer) Addr() net.Addr {
 }
 
 func (ws *StreamWebSocketServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
+	ws.clientsMu.Lock()
 	if ws.closed.Load() {
+		ws.clientsMu.Unlock()
 		http.Error(w, "server shutting down", http.StatusServiceUnavailable)
 		return
 	}
+
+	ws.wg.Add(1)
+	ws.clientsMu.Unlock()
+	defer ws.wg.Done()
 
 	if !ws.server.acquireClientSlot() {
 		http.Error(w, "max connections reached", http.StatusServiceUnavailable)
@@ -146,24 +155,24 @@ func (ws *StreamWebSocketServer) handleWebSocket(w http.ResponseWriter, r *http.
 		return
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-
+	ctx, cancel := context.WithCancel(ws.ctx)
+	defer cancel()
 	var subMsg wsSubscribeMessage
-	if err := wsjson.Read(ctx, conn, &subMsg); err != nil {
-		cancel()
+	subCtx, stop := context.WithTimeout(ctx, 30*time.Second)
+	err = wsjson.Read(subCtx, conn, &subMsg)
+	stop()
+	if err != nil {
 		conn.Close(websocket.StatusProtocolError, "invalid subscribe")
 		return
 	}
 
 	if subMsg.Type != "subscribe" {
-		cancel()
 		ws.sendError(ctx, conn, ActionErrorInvalidRequest, "expected subscribe message")
 		conn.Close(websocket.StatusProtocolError, "invalid message type")
 		return
 	}
 
 	if len(subMsg.Contracts) == 0 && len(subMsg.Receivers) == 0 {
-		cancel()
 		ws.sendError(ctx, conn, ActionErrorInvalidRequest, "must specify contracts or receivers")
 		conn.Close(websocket.StatusProtocolError, "no filter")
 		return
@@ -262,8 +271,8 @@ func (ws *StreamWebSocketServer) recvLoop(ctx context.Context, wsc *wsStreamClie
 			var ack struct {
 				Seq uint64 `json:"seq,string"`
 			}
-			if err := json.Unmarshal(msg, &ack); err == nil && wsc.client.sub != nil {
-				wsc.client.sub.Ack(ack.Seq)
+			if sub := wsc.client.sub.Load(); json.Unmarshal(msg, &ack) == nil && sub != nil {
+				sub.Ack(ack.Seq)
 			}
 		}
 	}
@@ -357,7 +366,7 @@ func (ws *StreamWebSocketServer) Close() error {
 		return nil
 	}
 
-	close(ws.closeChan)
+	ws.cancel()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

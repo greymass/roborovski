@@ -12,7 +12,7 @@ import (
 type StreamClient struct {
 	id          uint64
 	server      *StreamServer
-	sub         *Subscription
+	sub         atomic.Pointer[Subscription]
 	filter      ActionFilter
 	startSeq    uint64
 	decode      bool
@@ -36,7 +36,7 @@ func NewStreamClient(id uint64, server *StreamServer, filter ActionFilter, start
 
 func (c *StreamClient) Run(ctx context.Context, sendAction func(StreamedAction) error, sendCatchupComplete func() error, sendError func(StreamError) error, sendHeartbeat func() error) error {
 	sub := c.server.broadcaster.Subscribe(c.filter)
-	c.sub = sub
+	c.sub.Store(sub)
 	defer c.server.broadcaster.Unsubscribe(sub.id)
 
 	var lastDeliveredSeq uint64

@@ -102,3 +102,31 @@ func TestStreamServer_AcquireClientSlotStopsAtMax(t *testing.T) {
 		t.Fatal("released slot not reusable")
 	}
 }
+
+func TestStreamFailedFirstHeartbeat(t *testing.T) {
+	server := NewStreamServer(NewActionBroadcaster(), nil, nil, nil, 1, 30, 4)
+	ts := NewStreamTCPServer(server)
+	defer ts.Close()
+	a, b := net.Pipe()
+	defer b.Close()
+	done := make(chan struct{})
+	go func() {
+		ts.handleConnection(a)
+		close(done)
+	}()
+	payload := make([]byte, 23)
+	binary.LittleEndian.PutUint16(payload[8:], 1)
+	binary.LittleEndian.PutUint64(payload[15:], 1)
+	if err := ts.writeMessage(b, MsgTypeActionSubscribe, payload); err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+	select {
+	case <-done:
+		if ts.nextID.Load() != 1 || len(ts.clients) != 0 {
+			t.Fatalf("registered %d, remaining %d", ts.nextID.Load(), len(ts.clients))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("failed heartbeat did not end the connection")
+	}
+}

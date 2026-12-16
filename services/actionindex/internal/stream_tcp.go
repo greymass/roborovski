@@ -26,9 +26,10 @@ type StreamTCPServer struct {
 	clientsMu sync.RWMutex
 	nextID    atomic.Uint64
 
-	closeChan chan struct{}
-	closed    atomic.Bool
-	wg        sync.WaitGroup
+	ctx    context.Context
+	cancel context.CancelFunc
+	closed atomic.Bool
+	wg     sync.WaitGroup
 }
 
 type streamTCPClient struct {
@@ -38,10 +39,12 @@ type streamTCPClient struct {
 }
 
 func NewStreamTCPServer(server *StreamServer) *StreamTCPServer {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &StreamTCPServer{
-		server:    server,
-		clients:   make(map[uint64]*streamTCPClient),
-		closeChan: make(chan struct{}),
+		server:  server,
+		clients: make(map[uint64]*streamTCPClient),
+		ctx:     ctx,
+		cancel:  cancel,
 	}
 }
 
@@ -85,7 +88,9 @@ func (ts *StreamTCPServer) acceptLoop() {
 			continue
 		}
 
+		ts.wg.Add(1)
 		go func() {
+			defer ts.wg.Done()
 			defer ts.server.releaseClientSlot()
 			ts.handleConnection(conn)
 		}()
@@ -93,6 +98,8 @@ func (ts *StreamTCPServer) acceptLoop() {
 }
 
 func (ts *StreamTCPServer) handleConnection(conn net.Conn) {
+	stop := context.AfterFunc(ts.ctx, func() { conn.Close() })
+	defer stop()
 	conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 
 	msgType, payload, err := ts.readMessage(conn)
@@ -134,6 +141,7 @@ func (ts *StreamTCPServer) handleConnection(conn net.Conn) {
 	ts.clientsMu.Lock()
 	ts.clients[clientID] = tc
 	ts.clientsMu.Unlock()
+	defer ts.removeClient(tc)
 
 	logger.Printf("stream", "TCP client %d connected (%d/%d)", clientID, ts.server.ClientCount(), ts.server.maxClients)
 
@@ -141,7 +149,7 @@ func (ts *StreamTCPServer) handleConnection(conn net.Conn) {
 		return
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ts.ctx)
 	defer cancel()
 
 	ts.wg.Add(1)
@@ -166,8 +174,6 @@ func (ts *StreamTCPServer) handleConnection(conn net.Conn) {
 		},
 	)
 
-	ts.removeClient(tc)
-
 	if err != nil && err != context.Canceled {
 		logger.Printf("stream", "TCP client %d error: %v", clientID, err)
 	}
@@ -191,9 +197,9 @@ func (ts *StreamTCPServer) recvLoop(ctx context.Context, tc *streamTCPClient, ca
 
 		switch msgType {
 		case MsgTypeActionAck:
-			if len(payload) >= 8 && tc.client.sub != nil {
+			if sub := tc.client.sub.Load(); len(payload) >= 8 && sub != nil {
 				seq := binary.LittleEndian.Uint64(payload[0:8])
-				tc.client.sub.Ack(seq)
+				sub.Ack(seq)
 			}
 		}
 	}
@@ -394,7 +400,7 @@ func (ts *StreamTCPServer) Close() error {
 		return errors.New("already closed")
 	}
 
-	close(ts.closeChan)
+	ts.cancel()
 
 	if ts.listener != nil {
 		ts.listener.Close()
