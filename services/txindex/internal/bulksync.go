@@ -2,6 +2,7 @@ package internal
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -28,17 +29,17 @@ type BulkIndexer struct {
 	lastBlock   uint32
 	logInterval time.Duration
 
-	activeBuffer     []WALEntry
-	flushBuffer      []WALEntry
-	activeBuffNum    int
-	flushBuffNum     int
-	flushLastBlock   uint32
-	flushMu          sync.Mutex
-	flushCond        *sync.Cond
-	flushPending     bool
-	flushPhase       string
-	flushErr         error
-	flushDone        chan struct{}
+	activeBuffer   []WALEntry
+	flushBuffer    []WALEntry
+	activeBuffNum  int
+	flushBuffNum   int
+	flushLastBlock uint32
+	flushMu        sync.Mutex
+	flushCond      *sync.Cond
+	flushPending   bool
+	flushPhase     string
+	flushErr       error
+	flushDone      chan struct{}
 
 	timing *BulkSyncTiming
 }
@@ -118,6 +119,7 @@ func (b *BulkIndexer) startFlushWorker() {
 }
 
 func (b *BulkIndexer) stopFlushWorker() {
+	b.waitForFlush()
 	b.flushMu.Lock()
 	b.flushPending = true
 	b.flushCond.Signal()
@@ -213,7 +215,7 @@ func (b *BulkIndexer) doFlush(buffer []WALEntry) error {
 	return nil
 }
 
-func (b *BulkIndexer) ProcessRange(startBlock, endBlock uint32, exit *bool) error {
+func (b *BulkIndexer) ProcessRange(ctx context.Context, startBlock, endBlock uint32) error {
 	if b.runCount > 0 {
 		logger.Printf("sync", "BULK SYNC: Resuming from block %d to %d (%d runs exist)", startBlock, endBlock, b.runCount)
 	} else {
@@ -249,6 +251,14 @@ func (b *BulkIndexer) ProcessRange(startBlock, endBlock uint32, exit *bool) erro
 
 	workChan := make(chan *sliceWork, workerCount*2)
 	resultChan := make(chan *sliceWork, workerCount*2)
+	// Limit completed slices waiting for a slower predecessor.
+	window := make(chan struct{}, workerCount*2)
+	ctx, cancel := context.WithCancel(ctx)
+	defer func() {
+		cancel()
+		for range resultChan {
+		}
+	}()
 
 	var wg sync.WaitGroup
 	for range workerCount {
@@ -264,11 +274,11 @@ func (b *BulkIndexer) ProcessRange(startBlock, endBlock uint32, exit *bool) erro
 				if b.timing != nil {
 					b.timing.RecordWorkerWait(time.Since(tWait))
 				}
-				if *exit {
+				if ctx.Err() != nil {
 					resultChan <- work
 					continue
 				}
-				work.trxEntries, work.err = b.processSlice(work.sliceStart, work.sliceEnd)
+				work.trxEntries, work.err = b.processSlice(ctx, work.sliceStart, work.sliceEnd)
 				resultChan <- work
 			}
 		}()
@@ -278,13 +288,19 @@ func (b *BulkIndexer) ProcessRange(startBlock, endBlock uint32, exit *bool) erro
 		startSlice := (startBlock - 1) / sliceSize
 		endSlice := (endBlock - 1) / sliceSize
 
-		for sliceNum := startSlice; sliceNum <= endSlice && !*exit; sliceNum++ {
-			sliceStart := sliceNum*sliceSize + 1
-			sliceEnd := sliceStart + sliceSize - 1
-
-			if sliceEnd > endBlock {
-				sliceEnd = endBlock
+		defer func() {
+			close(workChan)
+			wg.Wait()
+			close(resultChan)
+		}()
+		for sliceNum := startSlice; sliceNum <= endSlice; sliceNum++ {
+			select {
+			case window <- struct{}{}:
+			case <-ctx.Done():
+				return
 			}
+			sliceStart := sliceNum*sliceSize + 1
+			sliceEnd := sliceStart + min(sliceSize-1, endBlock-sliceStart)
 			if sliceStart < startBlock {
 				sliceStart = startBlock
 			}
@@ -295,9 +311,6 @@ func (b *BulkIndexer) ProcessRange(startBlock, endBlock uint32, exit *bool) erro
 				sliceEnd:   sliceEnd,
 			}
 		}
-		close(workChan)
-		wg.Wait()
-		close(resultChan)
 	}()
 
 	pending := make(map[uint32]*sliceWork)
@@ -319,13 +332,12 @@ func (b *BulkIndexer) ProcessRange(startBlock, endBlock uint32, exit *bool) erro
 			b.timing.RecordResultWait(time.Since(tWait))
 		}
 
-		if *exit {
+		if ctx.Err() != nil {
 			continue
 		}
 
 		if work.err != nil {
-			logger.Printf("sync", "BULK SYNC: Error at slice %d: %v", work.sliceNum, work.err)
-			continue
+			return fmt.Errorf("read slice %d: %w", work.sliceNum, work.err)
 		}
 
 		pending[work.sliceNum] = work
@@ -363,6 +375,7 @@ func (b *BulkIndexer) ProcessRange(startBlock, endBlock uint32, exit *bool) erro
 			b.lastBlock = ready.sliceEnd
 
 			delete(pending, nextSlice)
+			<-window
 			nextSlice++
 		}
 
@@ -417,13 +430,15 @@ func (b *BulkIndexer) ProcessRange(startBlock, endBlock uint32, exit *bool) erro
 		logger.FormatCount(int64(blocksProcessed)), logger.FormatCount(totalTxCount), elapsed.Seconds(),
 		logger.FormatRate(float64(blocksProcessed)/elapsed.Seconds()))
 
-	b.idx.SetLastIndexedBlock(b.lastBlock)
+	if b.lastBlock >= startBlock {
+		b.idx.SetLastIndexedBlock(b.lastBlock)
+	}
 	return nil
 }
 
-func (b *BulkIndexer) processSlice(startBlock, endBlock uint32) ([]WALEntry, error) {
+func (b *BulkIndexer) processSlice(ctx context.Context, startBlock, endBlock uint32) ([]WALEntry, error) {
 	if b.sliceReader == nil {
-		return b.processSliceSlow(startBlock, endBlock)
+		return b.processSliceSlow(ctx, startBlock, endBlock)
 	}
 
 	t0 := time.Now()
@@ -452,7 +467,7 @@ func (b *BulkIndexer) processSlice(startBlock, endBlock uint32) ([]WALEntry, err
 	}
 
 	entries := make([]WALEntry, 0, totalEntries)
-	for blockNum := startBlock; blockNum <= endBlock; blockNum++ {
+	for blockNum := startBlock; blockNum != 0 && blockNum <= endBlock; blockNum++ {
 		trxIDs, found := trxIDsMap[blockNum]
 		if !found {
 			continue
@@ -476,19 +491,22 @@ func (b *BulkIndexer) processSlice(startBlock, endBlock uint32) ([]WALEntry, err
 	return entries, nil
 }
 
-func (b *BulkIndexer) processSliceSlow(startBlock, endBlock uint32) ([]WALEntry, error) {
+func (b *BulkIndexer) processSliceSlow(ctx context.Context, startBlock, endBlock uint32) ([]WALEntry, error) {
 	var entries []WALEntry
 
-	for blockNum := startBlock; blockNum <= endBlock; blockNum++ {
+	for blockNum := startBlock; blockNum != 0 && blockNum <= endBlock; blockNum++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		trxIDs, _, _, err := b.reader.GetTransactionIDsOnly(blockNum)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("read block %d: %w", blockNum, err)
 		}
 
 		for _, trxIDHex := range trxIDs {
 			prefix5, err := TrxIDToPrefix5(trxIDHex)
 			if err != nil {
-				continue
+				return nil, fmt.Errorf("transaction ID at block %d: %w", blockNum, err)
 			}
 			entries = append(entries, WALEntry{
 				Prefix5:  prefix5,

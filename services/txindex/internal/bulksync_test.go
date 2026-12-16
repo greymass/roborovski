@@ -1,6 +1,8 @@
 package internal
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"unsafe"
 
@@ -33,8 +35,7 @@ func TestBulkTimingReporter(t *testing.T) {
 			}
 			defer idx.Close()
 			bulk := NewBulkIndexer(idx, emptyBlockReader{}, &Config{Timing: tc.timing, Debug: tc.debug, Workers: 1, BulkBufferMB: 1})
-			exit := false
-			if err := bulk.ProcessRange(1, 1, &exit); err != nil {
+			if err := bulk.ProcessRange(context.Background(), 1, 1); err != nil {
 				t.Fatal(err)
 			}
 			stopped := false
@@ -64,5 +65,51 @@ func TestBulkBufferEntries_SplitsTotalMemoryAcrossBothBuffers(t *testing.T) {
 		if mem := 2 * bulkBufferEntries(tc.mb) * int(unsafe.Sizeof(WALEntry{})); mem > tc.mb*1024*1024 {
 			t.Errorf("bulk-buffer-mb %d allocates %d bytes across both buffers", tc.mb, mem)
 		}
+	}
+}
+
+type failedBlockReader struct {
+	emptyBlockReader
+	err error
+}
+
+func (r failedBlockReader) GetTransactionIDsOnly(num uint32) ([]string, string, string, error) {
+	if num == 2 {
+		return nil, "", "", r.err
+	}
+	return nil, "", "", nil
+}
+
+func TestBulkReadFailureStopsAtGap(t *testing.T) {
+	idx, err := NewTrxIndex(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idx.Close()
+	failure := errors.New("block unavailable")
+	bulk := NewBulkIndexer(idx, failedBlockReader{err: failure}, &Config{Workers: 2, BulkBufferMB: 1})
+	if err := bulk.ProcessRange(context.Background(), 2, 100000); !errors.Is(err, failure) {
+		t.Fatalf("bulk error %v", err)
+	}
+	if got := idx.LastIndexedBlock(); got != 0 {
+		t.Fatalf("advanced to %d across failed slice", got)
+	}
+}
+
+func TestBulkCancelKeepsProgress(t *testing.T) {
+	idx, err := NewTrxIndex(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idx.Close()
+	idx.SetLastIndexedBlock(1234)
+	bulk := NewBulkIndexer(idx, emptyBlockReader{}, &Config{Workers: 2, BulkBufferMB: 1})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := bulk.ProcessRange(ctx, 1235, 100000); err != nil {
+		t.Fatal(err)
+	}
+	if got := idx.LastIndexedBlock(); got != 1234 {
+		t.Fatalf("progress after interrupt: %d", got)
 	}
 }

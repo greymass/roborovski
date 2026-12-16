@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	_ "net/http/pprof"
 	"os"
@@ -156,24 +157,24 @@ func main() {
 			startBlock = meta.BulkLastBlock + 1
 		}
 
+		if startBlock == 1 {
+			startBlock = 2
+			if first, ok := reader.FindFirstAvailableBlock(startBlock); ok && first > startBlock {
+				startBlock = first
+			}
+		}
+
 		if startBlock <= chainLIB {
 			logger.Printf("startup", "Starting bulk sync from block %d to %d", startBlock, chainLIB)
-			exit := false
-
-			sigChan := make(chan os.Signal, 1)
-			signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-			go func() {
-				<-sigChan
-				logger.Printf("startup", "Signal received, stopping bulk sync...")
-				exit = true
-			}()
+			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+			defer stop()
 
 			bulkIndexer := internal.NewBulkIndexer(idx, reader, cfg)
-			if err := bulkIndexer.ProcessRange(startBlock, chainLIB, &exit); err != nil {
+			if err := bulkIndexer.ProcessRange(ctx, startBlock, chainLIB); err != nil {
 				logger.Fatal("Bulk sync failed: %v", err)
 			}
 
-			if exit {
+			if ctx.Err() != nil {
 				logger.Printf("startup", "Bulk sync interrupted, saving progress...")
 				idx.SaveMeta()
 				logger.Printf("startup", "Progress saved. Restart to continue.")
@@ -187,7 +188,7 @@ func main() {
 			idx.SaveMeta()
 			logger.Printf("startup", "Bulk sync complete, switching to live mode")
 
-			signal.Stop(sigChan)
+			stop()
 		} else {
 			logger.Printf("startup", "Bulk sync already complete, finalizing...")
 			bulkIndexer := internal.NewBulkIndexer(idx, reader, cfg)
