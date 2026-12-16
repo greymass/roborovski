@@ -72,7 +72,7 @@ func HandleGetActions(
 	abiReader := abis.Reader()
 	if req.DecodeExplicit && req.Decode && abiReader == nil {
 		msg, status := decodeUnavailable(abis)
-		writeError(w, msg, status)
+		writeError(w, "decode_unavailable: "+msg, status)
 		return
 	}
 
@@ -281,6 +281,13 @@ func parseGetActionsRequest(r *http.Request) (*GetActionsRequest, error) {
 	if v, ok := params["decode"].(bool); ok {
 		req.Decode = v
 		req.DecodeExplicit = true
+	} else if v, ok := params["decode"].(string); ok {
+		switch v {
+		case "true", "1":
+			req.Decode, req.DecodeExplicit = true, true
+		case "false", "0":
+			req.Decode, req.DecodeExplicit = false, true
+		}
 	}
 
 	return req, nil

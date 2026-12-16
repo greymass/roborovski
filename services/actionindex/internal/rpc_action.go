@@ -11,12 +11,12 @@ import (
 )
 
 type ActionLookupResponse struct {
-	GlobalActionSeq uint64      `json:"global_action_seq"`
-	BlockNum        uint32      `json:"block_num"`
-	BlockTime       string      `json:"block_time"`
-	Action          any `json:"action,omitempty"`
-	ActionTrace     any `json:"action_trace,omitempty"`
-	TrxID           string      `json:"trx_id"`
+	GlobalActionSeq uint64 `json:"global_action_seq"`
+	BlockNum        uint32 `json:"block_num"`
+	BlockTime       string `json:"block_time"`
+	Action          any    `json:"action,omitempty"`
+	ActionTrace     any    `json:"action_trace,omitempty"`
+	TrxID           string `json:"trx_id"`
 }
 
 type ActionLookupError struct {
@@ -57,9 +57,14 @@ func HandleAction(cfg *Config, reader corereader.Reader, abis *abicache.Verified
 		trace = true
 	}
 
-	decode := true
-	if v := query.Get("decode"); v == "false" || v == "0" {
-		decode = false
+	var effectiveAbiReader *abicache.Reader
+	if v := query.Get("decode"); v != "false" && v != "0" {
+		effectiveAbiReader = abis.Reader()
+		if (v == "true" || v == "1") && effectiveAbiReader == nil {
+			msg, status := decodeUnavailable(abis)
+			writeActionLookupError(w, "decode_unavailable", msg, status)
+			return
+		}
 	}
 
 	actions, _, err := getActionsByGlobalSeqs(reader, []uint64{seq})
@@ -74,11 +79,6 @@ func HandleAction(cfg *Config, reader corereader.Reader, abis *abicache.Verified
 	}
 
 	at := actions[0]
-
-	var effectiveAbiReader *abicache.Reader
-	if decode {
-		effectiveAbiReader = abis.Reader()
-	}
 
 	resp := ActionLookupResponse{
 		GlobalActionSeq: seq,

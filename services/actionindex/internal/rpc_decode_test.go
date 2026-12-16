@@ -102,3 +102,36 @@ func TestGetActionsExplicitDecodeWithUncheckableSource(t *testing.T) {
 		}
 	}
 }
+
+func TestExplicitDecodeQuery(t *testing.T) {
+	core, _, _ := boundStore(t)
+	_, abi, _ := boundStore(t)
+	for _, tc := range []struct {
+		root   string
+		status int
+	}{
+		{"", 400}, {t.TempDir(), 400}, {core, 503},
+	} {
+		abis := abicache.NewVerified(tc.root, abi, nil)
+		for _, path := range []string{"/action/42?decode=true", "/v1/history/get_actions?account_name=alice&decode=true", "/account/alice/activity?decode=true"} {
+			r := httptest.NewRequest(http.MethodGet, path, nil)
+			rec := httptest.NewRecorder()
+			switch {
+			case strings.HasPrefix(path, "/action/"):
+				HandleAction(&Config{}, nil, abis, rec, r)
+			case strings.HasPrefix(path, "/v1/"):
+				HandleGetActions(&Config{}, nil, liveIndexer{}, nil, abis, rec, r)
+			default:
+				HandleAccountActivity(&Config{}, nil, liveIndexer{}, stateReader{}, abis, rec, r)
+			}
+			if rec.Code != tc.status || !strings.Contains(rec.Body.String(), "decode_unavailable") {
+				t.Errorf("%s: got %d %s, want %d decode_unavailable", path, rec.Code, rec.Body, tc.status)
+			}
+		}
+		abis.Close()
+	}
+	req, err := parseGetActionsRequest(httptest.NewRequest(http.MethodGet, "/v1/history/get_actions?account_name=alice&decode=false", nil))
+	if err != nil || req.Decode || !req.DecodeExplicit {
+		t.Fatalf("decode=false: %+v, %v", req, err)
+	}
+}

@@ -73,7 +73,9 @@ actionindex --history-source /data/roborovski/core --abi-source /data/roborovski
 txindex --history-source /data/roborovski/core --abi-source /data/roborovski/core/abis --index-storage /data/roborovski/txindex
 ```
 
-With a local `--history-source`, each consumer decodes actions with the ABI cache at `--abi-source` only while that cache belongs to the store and holds everything its published view commits, the same check coreindex runs, repeated every 100 ms. While the check fails the consumer keeps indexing and returns actions undecoded, actionindex answers an explicit `decode=true` with 503 and the mismatch, and both log a warning naming the path and the mismatch; decoding resumes on the first check that passes. Decoding needs a local `--history-source` with a manifest: with a `stream://` source or a store that has no manifest, the consumer returns actions undecoded, actionindex answers an explicit `decode=true` with 400 `decode_unavailable`, and the startup log says the cache cannot be checked.
+For ABI decoding, use a local `--history-source` with a manifest. Both consumers check the cache at `--abi-source` every 100 ms against the store binding and the published view. During a mismatch they keep indexing, log a warning and return undecoded actions. They resume decoding after the first successful check.
+
+If you request `decode=true` during a mismatch, actionindex returns 503 with the reason. For a remote history source or a store without a manifest, both consumers log why they cannot verify the cache and return undecoded actions. An explicit `decode=true` request to actionindex then returns 400 with `decode_unavailable`.
 
 They keep following through a cutover in either direction without a restart. Consumers that use only coreindex's HTTP API or corestream need no upgrade.
 
