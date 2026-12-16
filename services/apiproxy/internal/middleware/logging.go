@@ -13,8 +13,14 @@ type responseWriter struct {
 	bytes      int
 }
 
+func (rw *responseWriter) Unwrap() http.ResponseWriter {
+	return rw.ResponseWriter
+}
+
 func (rw *responseWriter) WriteHeader(code int) {
-	rw.statusCode = code
+	if code >= 200 || code == http.StatusSwitchingProtocols {
+		rw.statusCode = code
+	}
 	rw.ResponseWriter.WriteHeader(code)
 }
 

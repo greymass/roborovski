@@ -65,9 +65,10 @@ func (c *Cache) cleanup() {
 
 func (c *Cache) GenerateKey(r *http.Request, body []byte) string {
 	h := sha256.New()
-	h.Write([]byte(r.Method))
-	h.Write([]byte(r.URL.Path))
-	h.Write([]byte(r.URL.RawQuery))
+	for _, part := range []string{r.Method, r.URL.RequestURI(), r.Header.Get("Accept-Encoding")} {
+		h.Write([]byte(part))
+		h.Write([]byte{0})
+	}
 	h.Write(body)
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -87,7 +88,9 @@ func (c *Cache) Get(key string) (*CachedResponse, bool) {
 
 	if entry.IsExpired() {
 		c.mu.Lock()
-		delete(c.entries, key)
+		if c.entries[key] == entry {
+			delete(c.entries, key)
+		}
 		c.mu.Unlock()
 		return nil, false
 	}
@@ -109,49 +112,6 @@ func (c *Cache) Size() int {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return len(c.entries)
-}
-
-type CachingResponseWriter struct {
-	http.ResponseWriter
-	statusCode int
-	body       bytes.Buffer
-	headers    http.Header
-}
-
-func NewCachingResponseWriter(w http.ResponseWriter) *CachingResponseWriter {
-	return &CachingResponseWriter{
-		ResponseWriter: w,
-		statusCode:     http.StatusOK,
-		headers:        make(http.Header),
-	}
-}
-
-func (w *CachingResponseWriter) WriteHeader(code int) {
-	w.statusCode = code
-	for k, v := range w.Header() {
-		w.headers[k] = v
-	}
-	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *CachingResponseWriter) Write(b []byte) (int, error) {
-	w.body.Write(b)
-	return w.ResponseWriter.Write(b)
-}
-
-func (w *CachingResponseWriter) ToCachedResponse(duration time.Duration) *CachedResponse {
-	for k, v := range w.Header() {
-		if _, ok := w.headers[k]; !ok {
-			w.headers[k] = v
-		}
-	}
-
-	return &CachedResponse{
-		StatusCode: w.statusCode,
-		Headers:    w.headers.Clone(),
-		Body:       w.body.Bytes(),
-		ExpiresAt:  time.Now().Add(duration),
-	}
 }
 
 func DrainRequestBody(r *http.Request) ([]byte, error) {

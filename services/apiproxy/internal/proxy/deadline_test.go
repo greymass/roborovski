@@ -1,10 +1,13 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,6 +100,9 @@ func TestMissedDeadlineReturnsJSON504(t *testing.T) {
 func TestDeadlineCoversTheResponseBody(t *testing.T) {
 	release := make(chan struct{})
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == healthPath {
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"partial":`))
 		w.(http.Flusher).Flush()
@@ -112,8 +118,12 @@ func TestDeadlineCoversTheResponseBody(t *testing.T) {
 	if err := p.AddBackend("/account", "", backend.URL, 1, 0, nil, CircuitSettings{Threshold: 100, OpenDuration: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
+	rec := httptest.NewRecorder()
 	start := time.Now()
-	p.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/account/a/activity", nil))
+	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/account/a/activity", nil))
+	if rec.Code != http.StatusGatewayTimeout || errorBody(t, rec) != "backend timeout" {
+		t.Fatalf("stalled response: %d %s", rec.Code, rec.Body)
+	}
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
 		t.Fatalf("stalled body held the request for %v with a 1s timeout", elapsed)
 	}
@@ -200,5 +210,61 @@ func TestCircuitGaugeAndProbeCounter(t *testing.T) {
 	}
 	if got := testutil.ToFloat64(metrics.BackendProbesTotal.WithLabelValues("gauge-test", "ok")); got != 2 {
 		t.Errorf("good probes = %v, want 2", got)
+	}
+}
+
+func TestPartialBackendResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		err     error
+		status  int
+		message string
+	}{
+		{"timeout", context.DeadlineExceeded, 504, "backend timeout"},
+		{"truncated", io.ErrUnexpectedEOF, 502, "bad gateway"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := NewProxy(true)
+			if err := p.AddBackend("/account", "", "http://backend", 1, 10, nil, CircuitSettings{Threshold: 1, OpenDuration: time.Hour}); err != nil {
+				t.Fatal(err)
+			}
+			b := p.routes[0].Backend
+			probe := &fakeProbe{results: []error{errors.New("down")}}
+			b.Circuit.probe = probe.probe
+			b.ReverseProxy.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				body := io.MultiReader(strings.NewReader("partial"), errorReader{tc.err})
+				return &http.Response{Request: r, StatusCode: 200, Header: http.Header{"Content-Length": {"100"}}, Body: io.NopCloser(body)}, nil
+			})
+			rec := httptest.NewRecorder()
+			ctx := context.WithValue(context.Background(), http.ServerContextKey, &http.Server{})
+			p.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/account/a/activity", nil))
+			if rec.Code != tc.status || errorBody(t, rec) != tc.message || rec.Header().Get("Content-Length") != "" || p.cache.Size() != 0 {
+				t.Fatalf("status %d, body %s, cache size %d", rec.Code, rec.Body, p.cache.Size())
+			}
+			waitFor(t, "circuit opening", b.Circuit.IsOpen)
+			if tc.status == 504 && probe.calls.Load() != 1 {
+				t.Fatal("deadline was not confirmed")
+			}
+		})
+	}
+}
+
+func TestCachedResponseKeepsClientHeadersSeparate(t *testing.T) {
+	p := NewProxy(true)
+	if err := p.AddBackend("/test", "", "http://test", 1, 60, nil, CircuitSettings{Threshold: 1}); err != nil {
+		t.Fatal(err)
+	}
+	p.routes[0].Backend.ReverseProxy.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{Request: r, StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("ok"))}, nil
+	})
+	for _, tc := range []struct{ id, encoding, cache string }{{"a", "gzip", "MISS"}, {"b", "gzip", "HIT"}, {"c", "", "MISS"}} {
+		rec := httptest.NewRecorder()
+		rec.Header().Set("X-Correlation-ID", tc.id)
+		r := httptest.NewRequest(http.MethodGet, "/test", nil)
+		r.Header.Set("Accept-Encoding", tc.encoding)
+		p.ServeHTTP(rec, r)
+		if got := rec.Header().Values("X-Correlation-ID"); len(got) != 1 || got[0] != tc.id || rec.Header().Get("X-Cache") != tc.cache || rec.Body.String() != "ok" {
+			t.Fatalf("id %s headers: %v, body: %s", tc.id, rec.Header(), rec.Body)
+		}
 	}
 }

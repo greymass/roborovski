@@ -103,3 +103,12 @@ func TestConcurrencyMetrics(t *testing.T) {
 		t.Errorf("in flight = %v after release, want 0", got)
 	}
 }
+
+func TestClientMetricsUseFinalStatus(t *testing.T) {
+	rec := &statusRecorder{ResponseWriter: httptest.NewRecorder()}
+	rec.WriteHeader(http.StatusEarlyHints)
+	rec.WriteHeader(http.StatusGatewayTimeout)
+	if rec.status != http.StatusGatewayTimeout {
+		t.Fatalf("recorded %d", rec.status)
+	}
+}
