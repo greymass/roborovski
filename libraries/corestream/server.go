@@ -31,6 +31,7 @@ type streamClient struct {
 	id               uint64
 	conn             net.Conn
 	startBlock       uint32
+	liveFrom         uint32
 	lastAck          uint32
 	sendChan         chan *BlockMessage
 	closeChan        chan struct{}
@@ -203,7 +204,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 	s.wg.Add(3)
 	go s.clientSendLoop(client)
 	go s.clientRecvLoop(client)
-	go s.clientCatchupLoop(client)
+	go s.clientCatchupLoop(client, req.StartBlock)
 }
 
 func (s *Server) clientSendLoop(client *streamClient) {
@@ -293,14 +294,13 @@ func (s *Server) clientRecvLoop(client *streamClient) {
 	}
 }
 
-func (s *Server) clientCatchupLoop(client *streamClient) {
+func (s *Server) clientCatchupLoop(client *streamClient, startBlock uint32) {
 	defer s.wg.Done()
 
-	currentBlock := client.startBlock
-	lib := s.provider.GetLIB()
+	currentBlock := startBlock
 	catchupStart := time.Now()
 
-	for currentBlock <= lib {
+	for {
 		select {
 		case <-s.closeChan:
 			return
@@ -309,13 +309,22 @@ func (s *Server) clientCatchupLoop(client *streamClient) {
 		default:
 		}
 
+		// Check the replay boundary under the same lock as broadcast delivery.
+		client.mu.Lock()
+		lib := s.provider.GetLIB()
+		if currentBlock > lib {
+			client.liveFrom = currentBlock
+			client.mu.Unlock()
+			break
+		}
+		client.mu.Unlock()
+
 		data, err := s.provider.GetBlock(currentBlock)
 		if err != nil {
 			if s.config.Debug {
 				logger.Printf("stream", "Client %d catchup: block %d error: %v", client.id, currentBlock, err)
 			}
 			time.Sleep(100 * time.Millisecond)
-			lib = s.provider.GetLIB()
 			continue
 		}
 
@@ -337,12 +346,10 @@ func (s *Server) clientCatchupLoop(client *streamClient) {
 				logger.Printf("stream", "Client %d catchup progress: block %d / %d", client.id, currentBlock, lib)
 			}
 		}
-
-		lib = s.provider.GetLIB()
 	}
 
 	catchupDuration := time.Since(catchupStart).Round(time.Second)
-	blocksCaughtUp := currentBlock - client.startBlock
+	blocksCaughtUp := currentBlock - startBlock
 	var bps float64
 	if catchupDuration.Seconds() > 0 {
 		bps = float64(blocksCaughtUp) / catchupDuration.Seconds()
@@ -369,8 +376,8 @@ func (s *Server) broadcastLoop() {
 			for _, client := range s.clients {
 				client.mu.Lock()
 				lastAck := client.lastAck
-				startBlock := client.startBlock
-				shouldSend := msg.BlockNum > lastAck && msg.BlockNum > startBlock-1
+				liveFrom := client.liveFrom
+				shouldSend := liveFrom != 0 && msg.BlockNum >= liveFrom && msg.BlockNum > lastAck
 				client.mu.Unlock()
 
 				if shouldSend {
@@ -378,10 +385,14 @@ func (s *Server) broadcastLoop() {
 					case client.sendChan <- msg:
 						sentCount++
 					default:
-						logger.Printf("stream", "Client %d send buffer full, skipping block %d", client.id, msg.BlockNum)
+						client.mu.Lock()
+						client.liveFrom = 0
+						client.mu.Unlock()
+						s.wg.Add(1)
+						go s.clientCatchupLoop(client, msg.BlockNum)
 					}
 				} else if s.config.Debug {
-					logger.Printf("stream", "Client %d: block %d skipped (lastAck=%d, startBlock=%d)", client.id, msg.BlockNum, lastAck, startBlock)
+					logger.Printf("stream", "Client %d: block %d skipped (lastAck=%d, liveFrom=%d)", client.id, msg.BlockNum, lastAck, liveFrom)
 				}
 			}
 			s.clientsMu.RUnlock()

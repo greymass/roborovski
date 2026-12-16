@@ -7,8 +7,10 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -880,6 +882,62 @@ func TestServer_InvalidInitialMessage(t *testing.T) {
 	if msgType != MsgTypeError {
 		t.Errorf("expected error message, got type %d", msgType)
 	}
+}
+
+type pausedReplay struct {
+	*mockBlockProvider
+	resume chan struct{}
+}
+
+func (p *pausedReplay) GetBlock(block uint32) ([]byte, error) {
+	if block == 3 {
+		<-p.resume
+	}
+	return p.mockBlockProvider.GetBlock(block)
+}
+
+func TestServerReplayBeforeLiveBroadcasts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		provider := &pausedReplay{newMockBlockProvider(2, 3), make(chan struct{})}
+		server := NewServer(provider, ServerConfig{})
+		server.SetLiveMode(true)
+		client := &streamClient{startBlock: 2, sendChan: make(chan *BlockMessage, 3)}
+		server.clients[0] = client
+		server.wg.Add(2)
+		go server.broadcastLoop()
+		go server.clientCatchupLoop(client, client.startBlock)
+		defer close(server.closeChan)
+		synctest.Wait()
+
+		provider.AddBlock(4, []byte("four"))
+		provider.SetLIB(4)
+		server.Broadcast(4, []byte("four"))
+		synctest.Wait()
+		close(provider.resume)
+		synctest.Wait()
+
+		server.Broadcast(4, []byte("four"))
+		provider.AddBlock(5, []byte("five"))
+		provider.SetLIB(5)
+		server.Broadcast(5, []byte("five"))
+		synctest.Wait()
+		var got []uint32
+		for len(client.sendChan) > 0 {
+			got = append(got, (<-client.sendChan).BlockNum)
+			synctest.Wait()
+		}
+		if !slices.Equal(got, []uint32{2, 3, 4, 5}) {
+			t.Fatalf("blocks = %v, want [2 3 4 5]", got)
+		}
+
+		provider.AddBlock(6, []byte("six"))
+		provider.SetLIB(6)
+		server.Broadcast(6, []byte("six"))
+		synctest.Wait()
+		if len(client.sendChan) != 1 || (<-client.sendChan).BlockNum != 6 {
+			t.Fatal("expected live block 6 after draining the replay queue")
+		}
+	})
 }
 
 func TestServer_Broadcast(t *testing.T) {
