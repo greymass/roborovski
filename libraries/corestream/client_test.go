@@ -188,6 +188,52 @@ func TestClientGetters_NotConnected(t *testing.T) {
 	}
 }
 
+func TestClientResumeAfterBufferedBlocks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := NewClient("unused", DefaultClientConfig())
+		client.currentBlock = 2
+		client.recvChan = make(chan *BlockMessage, 2)
+		conn, peer := net.Pipe()
+		defer peer.Close()
+		client.conn = conn
+		client.connected.Store(true)
+		client.wg.Add(1)
+		go client.recvLoop()
+		defer client.Close()
+
+		send := func(n uint32) {
+			t.Helper()
+			msg := &BlockMessage{BlockNum: n, LIB: max(4, n), Data: []byte{byte(n)}}
+			if err := WriteMessage(peer, MsgTypeBlock, EncodeBlockMessage(msg)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		send(2)
+		send(3)
+		send(4)
+		synctest.Wait()
+		if got := client.currentBlock; got != 4 {
+			t.Fatalf("resume block with 2 and 3 queued = %d, want 4", got)
+		}
+		for n := uint32(2); n <= 4; n++ {
+			got, _, err := client.NextBlockWithTimeout(time.Second)
+			if err != nil || got != n {
+				t.Fatalf("received %d, %v, want %d", got, err, n)
+			}
+			synctest.Wait()
+			if client.currentBlock != 5 {
+				t.Fatalf("resume block after consuming %d = %d, want 5", n, client.currentBlock)
+			}
+		}
+		send(4)
+		send(6)
+		synctest.Wait()
+		if client.IsConnected() || client.currentBlock != 5 || len(client.recvChan) != 0 {
+			t.Fatal("expected a reconnect from missing block 5 without queuing 4 or 6")
+		}
+	})
+}
+
 func TestClientQueryState_NotConnected(t *testing.T) {
 	cfg := DefaultClientConfig()
 	client := NewClient("localhost:59999", cfg)

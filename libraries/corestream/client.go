@@ -2,6 +2,7 @@ package corestream
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"sync"
@@ -93,6 +94,9 @@ func (c *Client) Connect(startBlock uint32) error {
 func (c *Client) dial() error {
 	c.connMu.Lock()
 	defer c.connMu.Unlock()
+	if c.closed.Load() {
+		return ErrAlreadyClosed
+	}
 
 	var conn net.Conn
 	var err error
@@ -130,15 +134,9 @@ func (c *Client) dial() error {
 	}
 
 	if msgType == MsgTypeBlock {
-		block, err := DecodeBlockMessage(payload)
-		if err == nil {
-			c.lib.Store(block.LIB)
-			c.head.Store(block.HEAD)
-
-			select {
-			case c.recvChan <- block:
-			default:
-			}
+		if err := c.queueBlock(payload); err != nil {
+			conn.Close()
+			return err
 		}
 	} else if msgType == MsgTypeHeartbeat {
 		hb, err := DecodeHeartbeatMessage(payload)
@@ -154,10 +152,33 @@ func (c *Client) dial() error {
 	c.connected.Store(true)
 
 	if c.config.Debug {
-		logger.Printf("stream", "Connected to %s, starting from block %d", c.address, c.currentBlock)
+		logger.Printf("stream", "Connected to %s, starting from block %d", c.address, req.StartBlock)
 	}
 
 	return nil
+}
+
+func (c *Client) queueBlock(payload []byte) error {
+	block, err := DecodeBlockMessage(payload)
+	if err != nil {
+		return err
+	}
+	if block.BlockNum < c.currentBlock {
+		return nil
+	}
+	if block.BlockNum > c.currentBlock {
+		return fmt.Errorf("expected block %d, got %d", c.currentBlock, block.BlockNum)
+	}
+	c.lib.Store(block.LIB)
+	c.head.Store(block.HEAD)
+	select {
+	case c.recvChan <- block:
+		// Queued blocks survive a reconnect.
+		c.currentBlock = block.BlockNum + 1
+		return nil
+	case <-c.closeChan:
+		return ErrAlreadyClosed
+	}
 }
 
 func (c *Client) recvLoop() {
@@ -174,7 +195,11 @@ func (c *Client) recvLoop() {
 
 		if !c.connected.Load() {
 			logger.Printf("stream", "Client not connected, attempting reconnect in %v", reconnectDelay)
-			time.Sleep(reconnectDelay)
+			select {
+			case <-c.closeChan:
+				return
+			case <-time.After(reconnectDelay):
+			}
 			if err := c.dial(); err != nil {
 				logger.Printf("stream", "Reconnect failed: %v", err)
 				reconnectDelay = reconnectDelay * 2
@@ -207,18 +232,10 @@ func (c *Client) recvLoop() {
 
 		switch msgType {
 		case MsgTypeBlock:
-			block, err := DecodeBlockMessage(payload)
-			if err != nil {
-				continue
-			}
-
-			c.lib.Store(block.LIB)
-			c.head.Store(block.HEAD)
-
-			select {
-			case c.recvChan <- block:
-			case <-c.closeChan:
-				return
+			if err := c.queueBlock(payload); err != nil {
+				logger.Printf("stream", "Client block error: %v, will reconnect", err)
+				c.connected.Store(false)
+				conn.Close()
 			}
 
 		case MsgTypeHeartbeat:
@@ -319,8 +336,6 @@ func (c *Client) NextBlock() (uint32, []byte, error) {
 	case <-c.closeChan:
 		return 0, nil, ErrAlreadyClosed
 	case msg := <-c.recvChan:
-		c.currentBlock = msg.BlockNum + 1
-
 		if c.config.AckInterval > 0 && msg.BlockNum-c.lastAcked >= c.config.AckInterval {
 			c.sendAck(msg.BlockNum)
 			c.lastAcked = msg.BlockNum
@@ -335,8 +350,6 @@ func (c *Client) NextBlockWithTimeout(timeout time.Duration) (uint32, []byte, er
 	case <-c.closeChan:
 		return 0, nil, ErrAlreadyClosed
 	case msg := <-c.recvChan:
-		c.currentBlock = msg.BlockNum + 1
-
 		if c.config.AckInterval > 0 && msg.BlockNum-c.lastAcked >= c.config.AckInterval {
 			c.sendAck(msg.BlockNum)
 			c.lastAcked = msg.BlockNum
