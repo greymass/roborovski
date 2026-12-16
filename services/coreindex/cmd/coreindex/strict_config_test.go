@@ -44,3 +44,23 @@ func TestConfigRejectsUnknownAutomaticINI(t *testing.T) {
 		t.Fatalf("expected unknown key error, got %v", err)
 	}
 }
+
+func TestRejectUnsafeStorageOptions(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, tc := range []struct {
+		ini  string
+		args []string
+		key  string
+	}{
+		{"index-storage=store\n", []string{"--index-storage=", "--replay"}, "index-storage"},
+		{"reset-after-block=4294977296\n", nil, "reset-after-block"},
+		{"flush-interval=4294967296\n", nil, "flush-interval"},
+	} {
+		if err := os.WriteFile("config.ini", []byte(tc.ini), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadConfig(tc.args); err == nil || !strings.Contains(err.Error(), tc.key) {
+			t.Fatalf("expected refusal naming %s, got %v", tc.key, err)
+		}
+	}
+}

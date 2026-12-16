@@ -15,6 +15,10 @@ func TestConfigRefusesOutOfRangeValues(t *testing.T) {
 		{"--merge-interval=-1", "invalid value for merge-interval: -1"},
 		{"--merge-threshold=0", "invalid value for merge-threshold: 0"},
 		{"--gogc=-1", "invalid value for gogc: -1"},
+		{"--index-storage=", "missing required config: index-storage"},
+		{"--bulk-buffer-mb=8796093022208", "invalid value for bulk-buffer-mb: 8796093022208"},
+		{"--merge-interval=153722868", "invalid value for merge-interval: 153722868"},
+		{"--profile-interval=9223372037", "invalid value for profile-interval: 9223372037"},
 		{"--profile-interval=0", "invalid value for profile-interval: 0"},
 		{"--log-interval=soon", `invalid value for log-interval: "soon"`},
 	} {
