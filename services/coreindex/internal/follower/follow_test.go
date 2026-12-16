@@ -9,6 +9,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -260,6 +261,30 @@ func expectServed(t *testing.T, s *Store, head uint32, state State) {
 	if _, err := s.GetBlockByGlob(uint64(head+1)*10 + 5); err == nil {
 		t.Fatalf("glob in block %d above the head was served", head+1)
 	}
+}
+
+func TestFollowerChecksSliceSizeAtFirstPublication(t *testing.T) {
+	core := t.TempDir()
+	s := NewStore(core, corereader.QueryReaderOptions(), Hooks{})
+	defer s.Close()
+	poll(t, s)
+
+	w := openWriter(t, core, filepath.Join(core, "abis"))
+	w.write(t, 2, 10)
+	w.commit(t)
+	w.close()
+	path := filepath.Join(core, "slices.json")
+	if err := os.WriteFile(path, []byte(`[{"blocks_per_slice":5000}]`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Poll(); err == nil || !strings.Contains(err.Error(), "5000") || s.State() != NotReady || s.GetHead() != 0 {
+		t.Fatalf("first publication: state %s head %d, err %v", s.State(), s.GetHead(), err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	poll(t, s)
+	expectServed(t, s, 10, Ready)
 }
 
 func TestFollowerTracksTraceWriter(t *testing.T) {

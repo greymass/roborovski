@@ -14,6 +14,7 @@ import (
 	"github.com/greymass/roborovski/libraries/corereader"
 	"github.com/greymass/roborovski/libraries/logger"
 	"github.com/greymass/roborovski/services/coreindex/internal/appendlog"
+	"github.com/greymass/roborovski/services/coreindex/internal/publish"
 )
 
 var ErrReadOnly = errors.New("coreindex is following storage it does not write (--read-only)")
@@ -45,6 +46,8 @@ type Hooks struct {
 
 // Store serves core storage another process writes, bounded by that writer's manifest.
 type Store struct {
+	ChainID [32]byte
+
 	root  string
 	opts  corereader.SliceReaderOptions
 	hooks Hooks
@@ -97,6 +100,20 @@ func (s *Store) currentReader() *corereader.SliceReader {
 	return s.reader
 }
 
+func (s *Store) CheckStorage() error {
+	const span = appendlog.DefaultBlocksPerSlice
+	if err := publish.CheckBinding(s.root, span, s.ChainID); err != nil {
+		return err
+	}
+	if s.abi != nil {
+		// An unavailable ABI cache leaves core history readable.
+		if _, err := publish.ReadBinding(s.abi.root, span); errors.Is(err, coremanifest.ErrBindingMismatch) {
+			return err
+		}
+	}
+	return appendlog.CheckSliceSpan(s.root, span)
+}
+
 // Poll reads the published view and moves the served view to it, then verifies the ABI cache. It is called every 100 ms.
 func (s *Store) Poll() error {
 	err := s.pollCore()
@@ -114,6 +131,10 @@ func (s *Store) pollCore() error {
 			if errors.Is(err, coremanifest.ErrNoPublished) || errors.Is(err, coremanifest.ErrManifestCorrupt) {
 				return nil
 			}
+			return err
+		}
+		if err := s.CheckStorage(); err != nil {
+			s.setState(NotReady)
 			return err
 		}
 		opened, err := corereader.NewSliceReaderWithOptions(s.root, s.opts)

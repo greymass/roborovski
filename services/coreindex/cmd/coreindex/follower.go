@@ -16,7 +16,6 @@ import (
 	"github.com/greymass/roborovski/libraries/logger"
 	"github.com/greymass/roborovski/libraries/server"
 	"github.com/greymass/roborovski/services/coreindex/internal/follower"
-	"github.com/greymass/roborovski/services/coreindex/internal/publish"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -52,7 +51,13 @@ func runFollower(cfg *Config, serverConfig *server.Config) {
 	if _, err := os.Stat(cfg.Path); err != nil {
 		logger.Fatal("Storage directory %s: %v", cfg.Path, err)
 	}
-	if err := publish.CheckStoreChain(cfg.Path, configuredChainID(cfg)); err != nil {
+	opts := corereader.QueryReaderOptions()
+	opts.DisableStatsReporter = true
+	store := follower.NewStore(cfg.Path, opts, follower.Hooks{})
+	defer store.Close()
+	abis := store.FollowABI(abiPath)
+	store.ChainID = configuredChainID(cfg)
+	if err := store.CheckStorage(); err != nil {
 		logger.Fatal("Cannot serve storage: %v", err)
 	}
 
@@ -60,12 +65,6 @@ func runFollower(cfg *Config, serverConfig *server.Config) {
 	logger.Printf("startup", "  Core storage: %s (written by another process)", cfg.Path)
 	logger.Printf("startup", "  ABI cache:    %s", abiPath)
 	logger.Printf("startup", "  Published:    %s, polled every %v", coremanifest.PublishedPath(cfg.Path), followerPollInterval)
-
-	opts := corereader.QueryReaderOptions()
-	opts.DisableStatsReporter = true
-	store := follower.NewStore(cfg.Path, opts, follower.Hooks{})
-	defer store.Close()
-	abis := store.FollowABI(abiPath)
 
 	httpMux := rpcMux(func(w http.ResponseWriter, r *http.Request) {
 		doHandleRPC(serverConfig, store, abis.Reader(), w, r)

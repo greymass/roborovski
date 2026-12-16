@@ -110,13 +110,23 @@ func (p *Publisher) ABIBinding() coremanifest.Binding { return *p.abi }
 func (p *Publisher) Adopting() bool { return p.adopt }
 
 func (p *Publisher) load() error {
+	core, err := ReadBinding(p.cfg.CoreRoot, p.cfg.SliceSpan)
+	if err != nil {
+		return err
+	}
+	abi, err := ReadBinding(p.cfg.ABIRoot, p.cfg.SliceSpan)
+	if err != nil {
+		return err
+	}
+	if err := appendlog.CheckSliceSpan(p.cfg.CoreRoot, p.cfg.SliceSpan); err != nil {
+		return err
+	}
 	if p.cfg.Erase {
-		if p.cfg.ChainID != ([32]byte{}) {
-			for _, root := range []string{p.cfg.CoreRoot, p.cfg.ABIRoot} {
-				if err := CheckStoreChain(root, p.cfg.ChainID); err != nil {
-					return err
-				}
-			}
+		if err := checkChain(core, p.cfg.ChainID); err != nil {
+			return err
+		}
+		if err := checkChain(abi, p.cfg.ChainID); err != nil {
+			return err
 		}
 		if err := eraseRoot(p.cfg.CoreRoot, p.cfg.ABIRoot); err != nil {
 			return err
@@ -124,18 +134,11 @@ func (p *Publisher) load() error {
 		if err := eraseRoot(p.cfg.ABIRoot, p.cfg.CoreRoot); err != nil {
 			return err
 		}
+		core, abi = nil, nil
 	}
 	removeStrayTemps(filepath.Join(p.cfg.CoreRoot, coremanifest.ControlDirName), coremanifest.ManifestName, coremanifest.PublishedName)
 	removeStrayTemps(p.cfg.ABIRoot, "abis.index")
 
-	core, err := readBinding(p.cfg.CoreRoot)
-	if err != nil {
-		return err
-	}
-	abi, err := readBinding(p.cfg.ABIRoot)
-	if err != nil {
-		return err
-	}
 	m, err := coremanifest.ReadManifest(p.cfg.CoreRoot)
 	if err != nil && !errors.Is(err, coremanifest.ErrNoManifest) {
 		return err
@@ -146,9 +149,6 @@ func (p *Publisher) load() error {
 	}
 
 	if core != nil {
-		if core.SliceSpan != p.cfg.SliceSpan {
-			return fmt.Errorf("store is bound to %d-block slices, configured span is %d", core.SliceSpan, p.cfg.SliceSpan)
-		}
 		if err := checkChain(core, p.cfg.ChainID); err != nil {
 			return err
 		}
@@ -182,27 +182,30 @@ func (p *Publisher) load() error {
 }
 
 func checkChain(core *coremanifest.Binding, chain [32]byte) error {
-	if chain != ([32]byte{}) && core.ChainKnown() && core.ChainID != chain {
+	if core != nil && chain != ([32]byte{}) && core.ChainKnown() && core.ChainID != chain {
 		return fmt.Errorf("%w: store is bound to chain %x, configured chain is %x", coremanifest.ErrBindingMismatch, core.ChainID, chain)
 	}
 	return nil
 }
 
-func CheckStoreChain(root string, chain [32]byte) error {
-	binding, err := readBinding(root)
-	if err != nil || binding == nil {
+func CheckBinding(root string, span uint32, chain [32]byte) error {
+	binding, err := ReadBinding(root, span)
+	if err != nil {
 		return err
 	}
 	return checkChain(binding, chain)
 }
 
-func readBinding(root string) (*coremanifest.Binding, error) {
+func ReadBinding(root string, span uint32) (*coremanifest.Binding, error) {
 	b, err := coremanifest.ReadBinding(root)
 	if errors.Is(err, coremanifest.ErrNoBinding) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", coremanifest.BindingPath(root), err)
+	}
+	if b.SliceSpan != span {
+		return nil, fmt.Errorf("%w: %s records %d-block slices, coreindex requires %d", coremanifest.ErrBindingMismatch, coremanifest.BindingPath(root), b.SliceSpan, span)
 	}
 	return b, nil
 }

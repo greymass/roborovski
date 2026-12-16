@@ -416,13 +416,8 @@ func truncateAndSync(path string, size int64) error {
 }
 
 func rewriteSliceInfos(basePath string, span, head, headSlice uint32, last BlockIndexEntry, finalized bool) error {
-	path := filepath.Join(basePath, "slices.json")
-	var infos []SliceInfo
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &infos); err != nil {
-			return fmt.Errorf("parse slices.json: %w", err)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	infos, err := readSliceInfos(basePath, span)
+	if err != nil {
 		return err
 	}
 	kept := infos[:0]
@@ -450,7 +445,7 @@ func rewriteSliceInfos(basePath string, span, head, headSlice uint32, last Block
 	if err != nil {
 		return err
 	}
-	return coremanifest.WriteFileAtomic(path, data)
+	return coremanifest.WriteFileAtomic(filepath.Join(basePath, "slices.json"), data)
 }
 
 // Adoption describes the committed boundary of a store written before the publication protocol.
@@ -462,16 +457,8 @@ type Adoption struct {
 // FindAdoptionBoundary takes the newest indexed block, which must pass its CRC check, as the committed head.
 func FindAdoptionBoundary(basePath string, span uint32) (Adoption, error) {
 	var a Adoption
-	if data, err := os.ReadFile(filepath.Join(basePath, "slices.json")); err == nil {
-		var infos []SliceInfo
-		if err := json.Unmarshal(data, &infos); err != nil {
-			return a, fmt.Errorf("parse slices.json: %w", err)
-		}
-		for _, info := range infos {
-			if info.BlocksPerSlice != 0 && info.BlocksPerSlice != span {
-				return a, fmt.Errorf("slices.json records %d-block slices, configured span is %d", info.BlocksPerSlice, span)
-			}
-		}
+	if err := CheckSliceSpan(basePath, span); err != nil {
+		return a, err
 	}
 	dirs, err := listSliceDirs(basePath, span)
 	if err != nil {

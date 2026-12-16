@@ -247,6 +247,10 @@ func checkPaths(r *Report, o Options) bool {
 }
 
 func checkGeometry(r *Report, o Options) {
+	if err := appendlog.CheckSliceSpan(o.CoreRoot, sliceSpan); err != nil {
+		r.add("geometry", Fail, "%v", err)
+		return
+	}
 	x, err := appendlog.ScanSlices(o.CoreRoot, sliceSpan)
 	if err != nil {
 		r.add("geometry", Fail, "%v", err)
@@ -258,9 +262,9 @@ func checkGeometry(r *Report, o Options) {
 func checkBindings(r *Report, o Options, haveManifest bool) (*coremanifest.Binding, bool) {
 	var found [2]*coremanifest.Binding
 	for i, root := range []string{o.CoreRoot, o.ABIRoot} {
-		b, err := coremanifest.ReadBinding(root)
-		if err != nil && !errors.Is(err, coremanifest.ErrNoBinding) {
-			r.add("binding", Fail, "%s: %v", coremanifest.BindingPath(root), err)
+		b, err := publish.ReadBinding(root, sliceSpan)
+		if err != nil {
+			r.add("binding", Fail, "%v", err)
 			return nil, false
 		}
 		found[i] = b
@@ -273,9 +277,6 @@ func checkBindings(r *Report, o Options, haveManifest bool) (*coremanifest.Bindi
 	case core == nil:
 		r.add("binding", Pass, "neither root is bound; the writer binds both when it adopts the store")
 		return nil, false
-	case core.SliceSpan != sliceSpan:
-		r.add("binding", Fail, "store is bound to %d-block slices, coreindex requires %d", core.SliceSpan, sliceSpan)
-		return core, false
 	}
 	detail := ""
 	if rewrite {

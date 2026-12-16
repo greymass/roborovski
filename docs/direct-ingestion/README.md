@@ -36,7 +36,7 @@ A release pairs one `greymass/spring` commit with one `greymass/roborovski` comm
 
 ## Deployment boundary
 
-nodeos, coreindex and the consumers that read files share one Linux server, with core storage, the ABI cache and the plugin's buffer on its local filesystems. The release is qualified on Ubuntu 22.04 x86_64. Core storage uses 10,000-block slices; plugin mode refuses any other slice size.
+nodeos, coreindex and the consumers that read files share one Linux server, with core storage, the ABI cache and the plugin's buffer on its local filesystems. The release is qualified on Ubuntu 22.04 x86_64. Both modes require 10,000-block slices. coreindex refuses to open a store that records another size, including with `--read-only`, `--recover` or `--reset-after-block`.
 
 ## Example configurations
 

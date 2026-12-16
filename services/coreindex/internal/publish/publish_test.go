@@ -753,16 +753,16 @@ func TestVerifyChainOnly(t *testing.T) {
 		t.Fatalf("recover refused the recorded chain: %v", err)
 	}
 
-	if err := CheckStoreChain(core, [32]byte{2}); !errors.Is(err, coremanifest.ErrBindingMismatch) {
-		t.Fatalf("CheckStoreChain accepted another chain: %v", err)
+	if err := CheckBinding(core, span, [32]byte{2}); !errors.Is(err, coremanifest.ErrBindingMismatch) {
+		t.Fatalf("CheckBinding accepted another chain: %v", err)
 	}
 	for _, chain := range [][32]byte{{1}, {}} {
-		if err := CheckStoreChain(core, chain); err != nil {
-			t.Fatalf("CheckStoreChain(%x): %v", chain, err)
+		if err := CheckBinding(core, span, chain); err != nil {
+			t.Fatalf("CheckBinding(%x): %v", chain, err)
 		}
 	}
-	if err := CheckStoreChain(t.TempDir(), [32]byte{2}); err != nil {
-		t.Fatalf("CheckStoreChain on a root with no binding: %v", err)
+	if err := CheckBinding(t.TempDir(), span, [32]byte{2}); err != nil {
+		t.Fatalf("CheckBinding on a root with no binding: %v", err)
 	}
 }
 

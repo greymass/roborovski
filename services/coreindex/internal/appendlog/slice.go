@@ -130,7 +130,6 @@ func NewSliceManager(basePath string, blocksPerSlice uint32, maxCachedSlices int
 		basePath:           basePath,
 		blocksPerSlice:     blocksPerSlice,
 		debug:              debug,
-		sliceInfos:         make([]SliceInfo, 0),
 		cachedSlices:       make(map[uint32]*Slice),
 		unsynced:           make(map[string]bool),
 		cacheOrder:         make([]uint32, 0),
@@ -144,18 +143,12 @@ func NewSliceManager(basePath string, blocksPerSlice uint32, maxCachedSlices int
 		statsLogInterval:   10 * time.Second,
 	}
 
-	// Start background hash worker
-	go sm.hashWorker()
-
-	// Load existing slice metadata
 	t0 := time.Now()
 	if err := sm.loadSliceInfos(); err != nil {
-		// No slices yet - that's fine for fresh DB
-		sm.sliceInfos = make([]SliceInfo, 0)
-		logger.Printf("debug-startup", "    loadSliceInfos: no existing slices (%.2fs)", time.Since(t0).Seconds())
-	} else {
-		logger.Printf("debug-startup", "    loadSliceInfos: loaded %d slices (%.2fs)", len(sm.sliceInfos), time.Since(t0).Seconds())
+		return nil, err
 	}
+	logger.Printf("debug-startup", "    loadSliceInfos: loaded %d slices (%.2fs)", len(sm.sliceInfos), time.Since(t0).Seconds())
+	go sm.hashWorker()
 
 	logger.Printf("debug-startup", "    NewSliceManager completed in %.2fs", time.Since(startTime).Seconds())
 	return sm, nil
@@ -567,28 +560,38 @@ func (sm *SliceManager) saveSliceInfos() error {
 	return coremanifest.WriteFileAtomic(path, data)
 }
 
-// loadSliceInfos loads slice metadata from disk
-func (sm *SliceManager) loadSliceInfos() error {
-	path := filepath.Join(sm.basePath, "slices.json")
+func readSliceInfos(basePath string, span uint32) ([]SliceInfo, error) {
+	data, err := os.ReadFile(filepath.Join(basePath, "slices.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var infos []SliceInfo
+	if err := json.Unmarshal(data, &infos); err != nil {
+		return nil, fmt.Errorf("parse slices.json: %w", err)
+	}
+	for _, info := range infos {
+		if info.BlocksPerSlice != span {
+			return nil, fmt.Errorf("slices.json records %d-block slices, coreindex requires %d", info.BlocksPerSlice, span)
+		}
+	}
+	return infos, nil
+}
 
-	t0 := time.Now()
-	data, err := os.ReadFile(path)
+func CheckSliceSpan(basePath string, span uint32) error {
+	_, err := readSliceInfos(basePath, span)
+	return err
+}
+
+func (sm *SliceManager) loadSliceInfos() error {
+	infos, err := readSliceInfos(sm.basePath, sm.blocksPerSlice)
 	if err != nil {
 		return err
 	}
-	readTime := time.Since(t0)
-
-	t1 := time.Now()
-	err = json.Unmarshal(data, &sm.sliceInfos)
-	unmarshalTime := time.Since(t1)
-
-	// Log detailed timing if it took more than 100ms
-	if readTime+unmarshalTime > 100*time.Millisecond {
-		logger.Printf("debug-startup", "      loadSliceInfos: read %.2fs (%d bytes), unmarshal %.2fs (%d entries)",
-			readTime.Seconds(), len(data), unmarshalTime.Seconds(), len(sm.sliceInfos))
-	}
-
-	return err
+	sm.sliceInfos = infos
+	return nil
 }
 
 // AddSliceInfo adds a slice info entry and persists to disk

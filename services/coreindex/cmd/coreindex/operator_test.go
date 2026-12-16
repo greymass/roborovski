@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,9 +80,14 @@ func crashedStore(t *testing.T) (string, string) {
 
 func run(t *testing.T, bin string, args ...string) (string, int) {
 	t.Helper()
-	cmd := exec.Command(bin, args...)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = t.TempDir()
 	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		t.Fatalf("%v kept running: %s", args, out)
+	}
 	var exit *exec.ExitError
 	switch {
 	case errors.As(err, &exit):
@@ -154,6 +160,74 @@ func TestOperatorModes(t *testing.T) {
 	out, code = run(t, bin, append(base, "--preflight", "--preflight-target", "trace_api", "--trace-dir", traces)...)
 	if err := json.Unmarshal([]byte(out), &report); err != nil || report.Boundary.Head != 10000 || report.Boundary.Epoch != 2 {
 		t.Fatalf("preflight after reset (exit %d): %s", code, out)
+	}
+}
+
+func TestSliceSizeCheckedInEveryMode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the coreindex binary")
+	}
+	bin := buildCoreindex(t)
+	traces := t.TempDir()
+	for _, source := range []string{"bindings", "ABI binding", "slices.json", "legacy"} {
+		t.Run(source, func(t *testing.T) {
+			core, abi := crashedStore(t)
+			switch source {
+			case "bindings", "ABI binding":
+				roots := []string{abi}
+				if source == "bindings" {
+					roots = append(roots, core)
+				}
+				for _, root := range roots {
+					b, err := coremanifest.ReadBinding(root)
+					if err != nil {
+						t.Fatal(err)
+					}
+					b.SliceSpan = 5000
+					if err := coremanifest.WriteBinding(root, b); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "legacy":
+				for _, path := range []string{coremanifest.BindingPath(core), coremanifest.BindingPath(abi), coremanifest.ManifestPath(core), coremanifest.PublishedPath(core)} {
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+				}
+				fallthrough
+			case "slices.json":
+				data := []byte(`[{"blocks_per_slice":10000},{"blocks_per_slice":5000}]`)
+				if err := os.WriteFile(filepath.Join(core, "slices.json"), data, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := treeDigest(t, core)
+			base := []string{"--index-storage", core, "--trace-dir", traces, "--http-listen=none", "--http-socket=none", "--stream-enabled=false"}
+			for _, args := range [][]string{
+				{},
+				{"--recover"},
+				{"--reset-after-block", "10000"},
+				{"--preflight", "--preflight-target", "plugin"},
+				{"--preflight", "--preflight-target", "trace_api"},
+				{"--replay", "--verify"},
+				{"--read-only"},
+			} {
+				out, code := run(t, bin, append(base, args...)...)
+				if len(args) > 0 && args[0] == "--preflight" {
+					var report preflight.Report
+					if err := json.Unmarshal([]byte(out), &report); err != nil || code != exitBlocked || report.Result != preflight.ResultBlocked {
+						t.Fatalf("%v exit %d: %s", args, code, out)
+					}
+					out = strings.Join(report.Blockers, " ")
+				}
+				if code == 0 || !strings.Contains(out, "5000-block") || !strings.Contains(out, "10000") {
+					t.Fatalf("%v exit %d, want refusal naming both sizes: %s", args, code, out)
+				}
+				if !maps.Equal(before, treeDigest(t, core)) {
+					t.Fatalf("%v changed storage", args)
+				}
+			}
+		})
 	}
 }
 

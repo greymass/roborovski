@@ -27,7 +27,7 @@ The ABI root defaults to `abis` under the core root and may be any other directo
 | 84 | 8 | reserved, zero |
 | 92 | 4 | checksum of bytes 0 to 91 |
 
-Both roots carry the same chain ID, UUID pair and slice span. A writer refuses to start when the two bindings disagree, when the span differs from its configuration, or when the binding's chain ID is set and differs from the chain it serves. A writer that knows the chain ID and finds it all zero records it once, in both bindings.
+Both roots record the same chain ID, UUID pair and slice span. A writer refuses to start when the two bindings disagree, when the span differs from 10,000 blocks, or when the binding's chain ID is set and differs from the chain it serves. A writer that knows the chain ID and finds it all zero records it once, in both bindings.
 
 ## Manifest, 128 bytes
 

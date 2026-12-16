@@ -10,6 +10,26 @@ import (
 	"testing"
 )
 
+func TestSliceStoreRejectsRecordedSize(t *testing.T) {
+	for _, size := range []string{"0", "5000"} {
+		t.Run(size, func(t *testing.T) {
+			dir := t.TempDir()
+			data := []byte(`[{"blocks_per_slice":` + size + `}]`)
+			if err := os.WriteFile(filepath.Join(dir, "slices.json"), data, 0644); err != nil {
+				t.Fatal(err)
+			}
+			store, err := NewSliceStore(dir, SliceStoreOptions{})
+			if err == nil {
+				store.Close()
+				t.Fatalf("accepted %s-block slices", size)
+			}
+			if !strings.Contains(err.Error(), "records "+size+"-block") {
+				t.Fatalf("missing recorded size: %v", err)
+			}
+		})
+	}
+}
+
 func TestSliceStore_Basic(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "slice-store-test-*")
 	if err != nil {
