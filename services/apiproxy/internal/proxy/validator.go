@@ -164,10 +164,10 @@ func findPrevNonWhitespace(body []byte, start int) byte {
 
 var defaultValidators = map[string]*ValidatorConfig{
 	"/v1/history/get_actions": {
-		AllowedBodyKeys: []string{"account_name", "pos", "offset", "filter", "sort", "after", "before", "parent"},
+		AllowedBodyKeys: []string{"account_name", "pos", "offset", "contract", "action", "decode", "filter", "sort", "after", "before", "parent"},
 	},
 	"/v1/history/get_transaction": {
-		AllowedBodyKeys: []string{"id"},
+		AllowedBodyKeys: []string{"id", "traces"},
 	},
 }
 

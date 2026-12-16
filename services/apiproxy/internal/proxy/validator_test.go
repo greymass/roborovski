@@ -136,3 +136,14 @@ func BenchmarkExtractJSONKeys(b *testing.B) {
 		extractJSONKeys(body)
 	}
 }
+
+func TestPublishedLegacyBodyKeys(t *testing.T) {
+	for path, body := range map[string]string{
+		"/v1/history/get_actions":     `{"account_name":"alice","contract":"token","action":"send","decode":false}`,
+		"/v1/history/get_transaction": `{"id":"abc","traces":false}`,
+	} {
+		if !NewRouteValidator(GetDefaultValidator(path)).ValidateBody([]byte(body)) {
+			t.Fatalf("%s rejected documented parameters", path)
+		}
+	}
+}
