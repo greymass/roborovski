@@ -19,6 +19,7 @@ The release's availability target is that 99% of newly irreversible blocks reach
 
 ## Pages
 
+- [New deployment from a block log](deploy.md): replay a block log into a new plugin-mode deployment and start its services.
 - [coreindex with --read-only](read-only.md): run coreindex beside a nodeos that writes the store.
 - [Preflight](preflight.md): check a store and the replacement writer's inputs before a cutover.
 - [Cutover](cutover.md): move a store from trace_api mode to plugin mode and back.
