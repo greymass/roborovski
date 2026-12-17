@@ -103,7 +103,7 @@ func TestActionFilter_Matches_ContractOnly(t *testing.T) {
 				Receiver: receiver,
 				Action:   action,
 			},
-			want: true,
+			want: false,
 		},
 		{
 			name: "wrong contract",
@@ -241,7 +241,7 @@ func TestActionFilter_Matches_WithActions(t *testing.T) {
 			name: "matches contract and action",
 			action: StreamedAction{
 				Contract: contract,
-				Receiver: 1000,
+				Receiver: contract,
 				Action:   action,
 			},
 			want: true,
@@ -250,7 +250,7 @@ func TestActionFilter_Matches_WithActions(t *testing.T) {
 			name: "matches contract but not action",
 			action: StreamedAction{
 				Contract: contract,
-				Receiver: 1000,
+				Receiver: contract,
 				Action:   9999,
 			},
 			want: false,
@@ -335,9 +335,41 @@ func TestActionFilter_Matches_ContractOnly_NilMatchedVia(t *testing.T) {
 	act := StreamedAction{
 		Contract: chain.StringToName("eosio.token"),
 		Action:   chain.StringToName("transfer"),
-		Receiver: chain.StringToName("alice"),
+		Receiver: chain.StringToName("eosio.token"),
 	}
 	if !f.Matches(act, nil) {
 		t.Errorf("expected match on contract-only filter regardless of matchedVia")
+	}
+}
+
+func TestActionFilter_Matches_ContractWithActions_SkipsNotificationReceipts(t *testing.T) {
+	eosio := chain.StringToName("eosio")
+	giftram := chain.StringToName("giftram")
+	f := ActionFilter{
+		Contracts: map[uint64]struct{}{eosio: {}},
+		Actions:   map[uint64]struct{}{giftram: {}},
+	}
+	own := StreamedAction{Contract: eosio, Action: giftram, Receiver: eosio}
+	if !f.Matches(own, []uint64{eosio}) {
+		t.Errorf("expected the contract's own receipt to match")
+	}
+	for _, r := range []string{"gift.gm", "davidphom.gm"} {
+		n := StreamedAction{Contract: eosio, Action: giftram, Receiver: chain.StringToName(r)}
+		if f.Matches(n, []uint64{chain.StringToName(r)}) {
+			t.Errorf("notification receipt to %s matched a filter with no receivers", r)
+		}
+	}
+}
+
+func TestActionFilter_Matches_ContractAndReceiver_KeepsNotificationReceipts(t *testing.T) {
+	eosio := chain.StringToName("eosio")
+	david := chain.StringToName("davidphom.gm")
+	f := ActionFilter{
+		Contracts: map[uint64]struct{}{eosio: {}},
+		Receivers: map[uint64]struct{}{david: {}},
+	}
+	n := StreamedAction{Contract: eosio, Action: chain.StringToName("giftram"), Receiver: david}
+	if !f.Matches(n, []uint64{david}) {
+		t.Errorf("expected a notification receipt to match a filter naming its receiver")
 	}
 }

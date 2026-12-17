@@ -34,7 +34,7 @@ func (f *ActionFilter) Matches(action StreamedAction, matchedVia []uint64) bool 
 	}
 
 	if len(f.Receivers) == 0 {
-		return contractMatch
+		return contractMatch && action.Receiver == action.Contract
 	}
 
 	receiverMatch := anyInSet(matchedVia, f.Receivers)

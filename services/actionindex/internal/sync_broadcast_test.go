@@ -353,3 +353,68 @@ func TestBroadcastActions_ContractOnlyFilter_DeliversAuthorizerIndexed(t *testin
 		t.Errorf("Receiver = %s, want atomicassets", chain.NameToString(got.Receiver))
 	}
 }
+
+func TestBroadcastActions_ContractOnlyFilter_SkipsNotificationReceipts(t *testing.T) {
+	eosio := chain.StringToName("eosio")
+	giftram := chain.StringToName("giftram")
+	gift := chain.StringToName("gift.gm")
+	david := chain.StringToName("davidphom.gm")
+
+	broadcaster := NewActionBroadcaster()
+	broadcaster.SetLiveMode(true)
+	byContract := broadcaster.Subscribe(ActionFilter{
+		Contracts: map[uint64]struct{}{eosio: {}},
+		Actions:   map[uint64]struct{}{giftram: {}},
+	})
+	byReceiver := broadcaster.Subscribe(ActionFilter{
+		Receivers: map[uint64]struct{}{david: {}},
+	})
+
+	trace := func(receiver string) chain.ActionTrace {
+		return chain.ActionTrace{
+			BlockNum: 1, BlockTime: "1970-01-01T00:16:40.000",
+			Receiver: receiver,
+			Act: chain.Action{
+				Account: "eosio", Name: "giftram",
+				Authorization: []chain.PermissionLevel{{Actor: "gift.gm", Permission: "active"}},
+			},
+		}
+	}
+	reader := &stubReaderForBroadcast{
+		bySeq: map[uint64]chain.ActionTrace{
+			545: trace("eosio"),
+			546: trace("gift.gm"),
+			547: trace("davidphom.gm"),
+		},
+	}
+
+	block := corereader.Block{
+		BlockNum:  1,
+		BlockTime: 1000,
+		MaxSeq:    547,
+		Actions: []corereader.Action{
+			{Account: eosio, Contract: eosio, Action: giftram, GlobalSeq: 545, Receiver: eosio},
+			{Account: gift, Contract: eosio, Action: giftram, GlobalSeq: 545, Receiver: eosio, IsAuthorizer: true},
+			{Account: gift, Contract: eosio, Action: giftram, GlobalSeq: 546, Receiver: gift},
+			{Account: david, Contract: eosio, Action: giftram, GlobalSeq: 547, Receiver: david},
+		},
+	}
+
+	syncer := &Syncer{broadcaster: broadcaster, reader: reader, config: &Config{}}
+	proc := NewAccountHistoryProcessor(syncer)
+	if err := proc.broadcastActions(block); err != nil {
+		t.Fatalf("broadcastActions error: %v", err)
+	}
+
+	got := drainExactly(t, byContract, 1)
+	if len(got) != 1 || got[0].GlobalSeq != 545 || got[0].Receiver != eosio {
+		t.Fatalf("contract filter got %+v, want only seq 545 received by eosio", got)
+	}
+	assertNoMore(t, byContract, 50*time.Millisecond)
+
+	got = drainExactly(t, byReceiver, 1)
+	if len(got) != 1 || got[0].GlobalSeq != 547 {
+		t.Fatalf("receiver filter got %+v, want seq 547", got)
+	}
+	assertNoMore(t, byReceiver, 50*time.Millisecond)
+}

@@ -325,7 +325,7 @@ func (p *AccountHistoryProcessor) broadcastActions(block corereader.Block) error
 	for _, seq := range seqOrder {
 		g := groups[seq]
 		a := &block.Actions[g.firstIndex]
-		if p.syncer.broadcaster.CouldMatch(a.Contract, a.Action, g.matchedVia) {
+		if p.syncer.broadcaster.CouldMatch(a.Contract, a.Action, a.Receiver, g.matchedVia) {
 			matchingSeqs = append(matchingSeqs, seq)
 		}
 	}

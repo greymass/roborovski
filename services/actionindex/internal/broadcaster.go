@@ -159,7 +159,7 @@ func (b *ActionBroadcaster) SubscriberCount() int {
 	return len(b.subs)
 }
 
-func (b *ActionBroadcaster) CouldMatch(contract, action uint64, matchedVia []uint64) bool {
+func (b *ActionBroadcaster) CouldMatch(contract, action, receiver uint64, matchedVia []uint64) bool {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
@@ -185,7 +185,7 @@ func (b *ActionBroadcaster) CouldMatch(contract, action uint64, matchedVia []uin
 		}
 
 		if len(f.Receivers) == 0 {
-			if contractMatch {
+			if contractMatch && receiver == contract {
 				return true
 			}
 			continue
