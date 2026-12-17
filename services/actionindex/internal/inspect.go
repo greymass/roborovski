@@ -132,12 +132,12 @@ func inspectOptionsFile(filename string) {
 }
 
 var knownPrefixes = map[byte]string{
-	PrefixAccountActions:       "AccountActions",
-	PrefixContractAction:       "ContractAction",
-	PrefixContractWildcard:     "ContractWildcard",
-	PrefixProperties:           "Properties",
-	PrefixWAL:                  "WAL",
-	PrefixTimeMap:              "TimeMap",
+	PrefixAccountActions:   "AccountActions",
+	PrefixContractAction:   "ContractAction",
+	PrefixContractWildcard: "ContractWildcard",
+	PrefixProperties:       "Properties",
+	PrefixWAL:              "WAL",
+	PrefixTimeMap:          "TimeMap",
 }
 
 func inspectPrefixes(db *pebble.DB) {

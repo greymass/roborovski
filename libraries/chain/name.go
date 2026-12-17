@@ -1,6 +1,5 @@
 package chain
 
-
 func charToSymbol(c byte) uint64 {
 	if c >= 'a' && c <= 'z' {
 		return uint64((c - 'a') + 6)

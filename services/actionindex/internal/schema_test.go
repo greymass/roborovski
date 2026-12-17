@@ -141,7 +141,6 @@ func TestWALKey(t *testing.T) {
 	}
 }
 
-
 func TestWALValue(t *testing.T) {
 	account := uint64(0x1111111111111111)
 	contract := uint64(0x2222222222222222)

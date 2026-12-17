@@ -5,13 +5,12 @@ import (
 )
 
 const (
-	PrefixAccountActions = 0x20
-	PrefixContractAction       = 0x21
-	PrefixContractWildcard     = 0x22
-	PrefixProperties           = 0x90
-	PrefixWAL                  = 0x91
-	PrefixTimeMap              = 0x92
-
+	PrefixAccountActions   = 0x20
+	PrefixContractAction   = 0x21
+	PrefixContractWildcard = 0x22
+	PrefixProperties       = 0x90
+	PrefixWAL              = 0x91
+	PrefixTimeMap          = 0x92
 )
 
 func makeTimeMapKey(hour uint32) []byte {
@@ -180,4 +179,3 @@ func parseContractWildcardKey(key []byte) (account, contract, baseSeq uint64, ok
 	baseSeq = binary.BigEndian.Uint64(key[17:25])
 	return account, contract, baseSeq, true
 }
-

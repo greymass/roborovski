@@ -90,10 +90,10 @@ func HandleDebugAccount(indexes *Indexes, w http.ResponseWriter, r *http.Request
 	walSeqs := indexes.walIndex.GetEntriesForAccount(accountID)
 
 	info := DebugAccountInfo{
-		Account:   account,
-		AccountID: accountID,
-		FirstBase: firstBase,
-		LastBase:  lastBase,
+		Account:    account,
+		AccountID:  accountID,
+		FirstBase:  firstBase,
+		LastBase:   lastBase,
 		WALEntries: len(walSeqs),
 	}
 

@@ -33,7 +33,7 @@ func TestChunkReaderGetLastN(t *testing.T) {
 	writer.FlushAllPartials()
 	writer.Sync()
 
-	reader := NewChunkReader(db,nil)
+	reader := NewChunkReader(db, nil)
 
 	seqs, err := reader.GetLastN(1000, 20)
 	if err != nil {
@@ -62,7 +62,7 @@ func TestChunkReaderGetLastNMultipleChunks(t *testing.T) {
 	writer.FlushAllPartials()
 	writer.Sync()
 
-	reader := NewChunkReader(db,nil)
+	reader := NewChunkReader(db, nil)
 
 	seqs, err := reader.GetLastN(1000, 1000)
 	if err != nil {
@@ -89,7 +89,7 @@ func TestChunkReaderGetFirstN(t *testing.T) {
 	writer.FlushAllPartials()
 	writer.Sync()
 
-	reader := NewChunkReader(db,nil)
+	reader := NewChunkReader(db, nil)
 
 	seqs, err := reader.GetFirstN(1000, 20)
 	if err != nil {
@@ -118,7 +118,7 @@ func TestChunkReaderGetFromCursor(t *testing.T) {
 	writer.FlushAllPartials()
 	writer.Sync()
 
-	reader := NewChunkReader(db,nil)
+	reader := NewChunkReader(db, nil)
 
 	seqs, err := reader.GetFromCursor(1000, 500, 10, true)
 	if err != nil {
@@ -158,7 +158,7 @@ func TestChunkReaderContractAction(t *testing.T) {
 	writer.FlushAllPartials()
 	writer.Sync()
 
-	reader := NewChunkReader(db,nil)
+	reader := NewChunkReader(db, nil)
 
 	seqs, err := reader.GetContractActionLastN(1000, 5000, 6000, 20)
 	if err != nil {
@@ -180,7 +180,7 @@ func TestChunkReaderContractWildcard(t *testing.T) {
 	writer.FlushAllPartials()
 	writer.Sync()
 
-	reader := NewChunkReader(db,nil)
+	reader := NewChunkReader(db, nil)
 
 	seqs, err := reader.GetContractWildcardLastN(1000, 5000, 20)
 	if err != nil {
@@ -210,7 +210,7 @@ func TestChunkReaderWithWAL(t *testing.T) {
 	walWriter.Flush()
 
 	walReader := NewWALReader(walIndex)
-	reader := NewChunkReader(db,walReader)
+	reader := NewChunkReader(db, walReader)
 
 	seqs, err := reader.GetLastN(1000, 20)
 	if err != nil {
@@ -236,7 +236,7 @@ func TestChunkReaderGetWithSeqRange(t *testing.T) {
 	writer.FlushAllPartials()
 	writer.Sync()
 
-	reader := NewChunkReader(db,nil)
+	reader := NewChunkReader(db, nil)
 
 	seqs, err := reader.GetWithSeqRange(1000, 200, 500, 50, false)
 	if err != nil {
@@ -264,7 +264,7 @@ func TestChunkReaderGetWithSeqRangeDesc(t *testing.T) {
 	writer.FlushAllPartials()
 	writer.Sync()
 
-	reader := NewChunkReader(db,nil)
+	reader := NewChunkReader(db, nil)
 
 	seqs, err := reader.GetWithSeqRange(1000, 200, 500, 50, true)
 	if err != nil {
@@ -292,7 +292,7 @@ func TestChunkReaderGetTotalCount(t *testing.T) {
 	writer.FlushAllPartials()
 	writer.Sync()
 
-	reader := NewChunkReader(db,nil)
+	reader := NewChunkReader(db, nil)
 
 	count, err := reader.GetTotalCount(1000)
 	if err != nil {
@@ -309,7 +309,7 @@ func TestChunkReaderEmptyAccount(t *testing.T) {
 	db, _, cleanup := setupTestDB(t)
 	defer cleanup()
 
-	reader := NewChunkReader(db,nil)
+	reader := NewChunkReader(db, nil)
 
 	seqs, err := reader.GetLastN(9999, 20)
 	if err != nil {

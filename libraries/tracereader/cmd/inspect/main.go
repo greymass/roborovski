@@ -75,7 +75,7 @@ func main() {
 				pos += decodeVarintSize(data[pos:]) // ordinal
 				pos += decodeVarintSize(data[pos:]) // creator ordinal
 				pos += decodeVarintSize(data[pos:]) // closest unnotified
-				pos += 24 // 3 uint64s
+				pos += 24                           // 3 uint64s
 
 				authSeqCount, n := decodeVarint(data[pos:])
 				pos += n

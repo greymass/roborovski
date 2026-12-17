@@ -265,4 +265,3 @@ func (s *Store) LogMetrics() {
 		logger.FormatBytes(m.CompactingBytes),
 		logger.FormatBytes(int64(m.DiskSpaceUsage)))
 }
-

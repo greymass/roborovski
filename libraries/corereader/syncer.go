@@ -22,7 +22,7 @@ type SyncProgress struct {
 	CurrentBlock  uint32
 	EndBlock      uint32
 	BlocksPerSec  float64
-	RatePerSec float64
+	RatePerSec    float64
 	DBSizeMB      int64
 	PendingSlices int
 	Mode          string
@@ -641,7 +641,7 @@ func (s *Syncer) logProgress(lastLogTime *time.Time, lastLogBlock *uint32, endBl
 			CurrentBlock:  currentBlock,
 			EndBlock:      endBlock,
 			BlocksPerSec:  bps,
-			RatePerSec: trcs,
+			RatePerSec:    trcs,
 			DBSizeMB:      dbSizeMB,
 			PendingSlices: pendingSlices,
 			Mode:          "BULK",
@@ -683,7 +683,7 @@ func (s *Syncer) logLiveProgress(lastLogTime *time.Time, lastLogBlock *uint32, a
 			CurrentBlock:  currentBlock,
 			EndBlock:      lib,
 			BlocksPerSec:  bps,
-			RatePerSec: trcs,
+			RatePerSec:    trcs,
 			DBSizeMB:      dbSizeMB,
 			PendingSlices: 0,
 			Mode:          "LIVE",
@@ -1081,7 +1081,7 @@ func (s *Syncer) logTransactionProgress(lastLogTime *time.Time, lastLogBlock *ui
 			CurrentBlock:  currentBlock,
 			EndBlock:      endBlock,
 			BlocksPerSec:  bps,
-			RatePerSec: tps,
+			RatePerSec:    tps,
 			DBSizeMB:      dbSizeMB,
 			PendingSlices: pendingSlices,
 			Mode:          "BULK",
@@ -1122,7 +1122,7 @@ func (s *Syncer) logLiveTransactionProgress(lastLogTime *time.Time, lastLogBlock
 			CurrentBlock:  currentBlock,
 			EndBlock:      lib,
 			BlocksPerSec:  bps,
-			RatePerSec: tps,
+			RatePerSec:    tps,
 			DBSizeMB:      dbSizeMB,
 			PendingSlices: 0,
 			Mode:          "LIVE",
