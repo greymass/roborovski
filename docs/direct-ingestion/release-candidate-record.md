@@ -48,8 +48,7 @@ For each host that ran a gate, live run or rehearsal:
 
 ## Live runs
 
-- Jungle4, 72 hours after catch-up: <coreverify live-probe report, share of blocks within one second per path>
-- Vaulta, 7 days after catch-up: <coreverify live-probe report, parity against the production trace_api-mode store over the same range>
+- Permanent Jungle4 deployment: <live duration after catch-up and the dated stability check-ins>
 - Replay throughput against trace_api mode: <blocks per second, recorded for comparison>
 
 ## Cutover rehearsal
