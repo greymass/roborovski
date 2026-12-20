@@ -41,6 +41,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "live-probe" {
 		os.Exit(runLiveProbe(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "stream-compare" {
+		os.Exit(runStreamCompare(os.Args[2:]))
+	}
 
 	dataPath := flag.String("data-path", "", "Path to coreindex storage (required)")
 	workers := flag.Int("workers", 4, "Number of parallel workers (at least 1)")
@@ -194,4 +197,58 @@ func runLiveProbe(args []string) int {
 		return 3
 	}
 	return 2
+}
+
+func runStreamCompare(args []string) int {
+	fs := flag.NewFlagSet("stream-compare", flag.ExitOnError)
+	cfg := internal.StreamCompareConfig{}
+	var start, end uint
+	fs.StringVar(&cfg.StoreAddress, "stream-address", "", "First coreindex corestream address, host:port or a .sock path (required)")
+	fs.StringVar(&cfg.CompareAddress, "compare-stream-address", "", "Second coreindex corestream address, host:port or a .sock path (required)")
+	fs.UintVar(&start, "start-block", 0, "First block to compare (required, above 1) (at most 4294967295)")
+	fs.UintVar(&end, "end-block", 0, "Last block to compare (0 = follow both heads until interrupted) (at most 4294967295)")
+	fs.DurationVar(&cfg.SummaryInterval, "summary-interval", time.Minute, "Interval between summary lines (at least 1s)")
+	fs.BoolVar(&cfg.IgnoreElapsed, "ignore-elapsed", false, "Exclude each action's measured execution time, which differs between any two executions of a block")
+	fs.BoolVar(&cfg.StaleEmptyData, "stale-empty-data", false, "Accept an action whose --stream-address data is stale where the compare server's is empty, and a block whose data table differs only in unused or reordered entries, and count each separately")
+	fs.BoolVar(&cfg.OutputJSON, "output-json", false, "Print only the final report, as JSON")
+	debug := fs.Bool("debug", false, "Enable debug logging")
+	fs.Parse(args)
+
+	var problems []error
+	if cfg.StoreAddress == "" || cfg.CompareAddress == "" {
+		problems = append(problems, fmt.Errorf("--stream-address and --compare-stream-address are required"))
+	}
+	if start < 2 {
+		problems = append(problems, fmt.Errorf("--start-block must be 2 or above"))
+	}
+	problems = append(problems, atLeast("summary-interval", cfg.SummaryInterval, time.Second), checkBlock("start-block", uint64(start)), checkBlock("end-block", uint64(end)))
+	if err := errors.Join(problems...); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		return 1
+	}
+	cfg.StartBlock, cfg.EndBlock = uint32(start), uint32(end)
+
+	switch {
+	case cfg.OutputJSON:
+		logger.SetMinLevel(logger.LevelFatal)
+	case *debug:
+		logger.SetMinLevel(logger.LevelDebug)
+	default:
+		logger.SetMinLevel(logger.LevelWarning)
+		logger.SetCategoryFilter(defaultCategories)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	comparer := internal.NewStreamComparer(cfg)
+	report, err := comparer.Run(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Stream compare failed: %v\n", err)
+		return 1
+	}
+	comparer.PrintReport(report)
+	if report.Status == "failed" {
+		return 2
+	}
+	return 0
 }

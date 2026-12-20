@@ -153,8 +153,9 @@ type Comparer struct {
 	slicesJSONA map[uint32]json.RawMessage
 	slicesJSONB map[uint32]json.RawMessage
 
-	mu     sync.Mutex
-	report *CompareReport
+	mu      sync.Mutex
+	report  *CompareReport
+	onIssue func(ValidationIssue)
 }
 
 func NewComparer(cfg CompareConfig) *Comparer {
@@ -291,15 +292,18 @@ func (c *Comparer) diff(kind string, issue ValidationIssue) {
 }
 
 func (c *Comparer) diffN(kind string, n int, issue ValidationIssue) {
+	issue.Severity = "ERROR"
+	issue.Type = kind
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.report.Differences[kind] += n
+	if c.onIssue != nil {
+		c.onIssue(issue)
+	}
 	if len(c.report.Issues) >= maxReportedIssues {
 		c.report.IssuesTruncated = true
 		return
 	}
-	issue.Severity = "ERROR"
-	issue.Type = kind
 	c.report.Issues = append(c.report.Issues, issue)
 }
 
@@ -781,21 +785,7 @@ func (c *Comparer) compareBlock(sliceNum uint32, ra, rb *corereader.RawBlock, pa
 	bn := ra.BlockNum
 	counts := map[string]int{CaseBlocks: 1}
 	actsA, actsB, stale := c.staleEmptyData(sliceNum, ra, rb, pa, pb)
-
-	for _, f := range []struct {
-		name string
-		a, b any
-	}{
-		{"block_time", ra.BlockTime, rb.BlockTime},
-		{"actions", actsA, actsB},
-		{"action_meta", ra.ActionMeta, rb.ActionMeta},
-		{"notifications", ra.Notifications, rb.Notifications},
-		{"names_in_block", ra.NamesInBlock, rb.NamesInBlock},
-	} {
-		if !reflect.DeepEqual(f.a, f.b) {
-			c.diff(DiffBlockMismatch, ValidationIssue{SliceNum: sliceNum, BlockNum: bn, Message: fmt.Sprintf("%s differs: store=%s compare=%s", f.name, summarize(f.a), summarize(f.b))})
-		}
-	}
+	c.compareBlockFields(sliceNum, ra, rb, actsA, actsB)
 
 	idsA, errA := c.readerA.GetTransactionIDsRaw(bn)
 	idsB, errB := c.readerB.GetTransactionIDsRaw(bn)
@@ -860,6 +850,23 @@ func (c *Comparer) compareBlock(sliceNum uint32, ra, rb *corereader.RawBlock, pa
 	c.mu.Unlock()
 	c.addCases(counts)
 	return stale
+}
+
+func (c *Comparer) compareBlockFields(sliceNum uint32, ra, rb *corereader.RawBlock, actsA, actsB []corereader.CanonicalAction) {
+	for _, f := range []struct {
+		name string
+		a, b any
+	}{
+		{"block_time", ra.BlockTime, rb.BlockTime},
+		{"actions", actsA, actsB},
+		{"action_meta", ra.ActionMeta, rb.ActionMeta},
+		{"notifications", ra.Notifications, rb.Notifications},
+		{"names_in_block", ra.NamesInBlock, rb.NamesInBlock},
+	} {
+		if !reflect.DeepEqual(f.a, f.b) {
+			c.diff(DiffBlockMismatch, ValidationIssue{SliceNum: sliceNum, BlockNum: ra.BlockNum, Message: fmt.Sprintf("%s differs: store=%s compare=%s", f.name, summarize(f.a), summarize(f.b))})
+		}
+	}
 }
 
 func withoutStaleData(a, b *corereader.TransactionData) *corereader.TransactionData {
@@ -1242,18 +1249,26 @@ func (c *Comparer) PrintReport(report *CompareReport) {
 	for _, k := range kinds {
 		logger.Printf("summary", "Difference %s: %d", k, report.Differences[k])
 	}
-	logger.Printf("summary", "Blocks %d-%d: %d requested, %d in the store, %d in the compare store",
-		report.StartBlock, report.EndBlock, report.BlocksRequested, report.BlocksPresentStore, report.BlocksPresentCompare)
-	logger.Printf("summary", "Compared: %d slices, %d blocks, %d transactions, %d actions, %d ABI entries",
-		report.SlicesCompared, report.BlocksCompared, report.TrxCompared, report.ActionsCompared, report.ABIEntriesCompared)
+	if report.Mode == ModeStreamCompare {
+		logger.Printf("summary", "Blocks %d-%d: %d received from the store, %d from the compare server",
+			report.StartBlock, report.EndBlock, report.BlocksPresentStore, report.BlocksPresentCompare)
+		logger.Printf("summary", "Compared: %d blocks, %d actions", report.BlocksCompared, report.ActionsCompared)
+	} else {
+		logger.Printf("summary", "Blocks %d-%d: %d requested, %d in the store, %d in the compare store",
+			report.StartBlock, report.EndBlock, report.BlocksRequested, report.BlocksPresentStore, report.BlocksPresentCompare)
+		logger.Printf("summary", "Compared: %d slices, %d blocks, %d transactions, %d actions, %d ABI entries",
+			report.SlicesCompared, report.BlocksCompared, report.TrxCompared, report.ActionsCompared, report.ABIEntriesCompared)
+	}
 	if report.IgnoreElapsed {
 		logger.Printf("summary", "Elapsed excluded: %d action records differ only in elapsed", report.ElapsedDiffs)
 	}
 	if report.StaleEmptyData {
 		logger.Printf("summary", "Stale empty data accepted: %d blocks, actions by name %v", report.StaleEmptyBlocks, report.StaleEmptyActions)
 	}
-	for _, k := range allCases {
-		logger.Printf("summary", "Case %s: %d", k, report.Cases[k])
+	if report.Cases != nil {
+		for _, k := range allCases {
+			logger.Printf("summary", "Case %s: %d", k, report.Cases[k])
+		}
 	}
 	for _, e := range report.SnapshotABIEntries {
 		logger.Printf("summary", "Snapshot ABI entry at block %d for %s (%d bytes): check against get_abi", e.BlockNum, e.Contract, e.Length)
