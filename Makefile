@@ -276,12 +276,18 @@ tag: ## Create git tags for all modules (requires VERSION=vX.Y.Z)
 		fi; \
 	done
 	@echo ""
-	@echo "✅ Tags created. Run 'make tag-push' to push to origin."
+	@echo "✅ Tags created. Run 'make tag-push VERSION=$(VERSION)' to push to origin."
 
 .PHONY: tag-push
-tag-push: ## Push all tags to origin
-	@echo "Pushing all tags to origin..."
-	@git push origin --tags
+tag-push: ## Push VERSION's module tags, then its root tag alone so GitHub starts the release workflow
+	@if ! git rev-parse -q --verify "refs/tags/$(VERSION)" >/dev/null; then \
+		echo "Error: tag $(VERSION) does not exist. Usage: make tag-push VERSION=v1.0.0"; \
+		exit 1; \
+	fi
+	@echo "Pushing module tags for $(VERSION) to origin..."
+	@git push origin $(foreach mod,$(MODULES),refs/tags/$(mod)/$(VERSION))
+	@echo "Pushing $(VERSION) to origin on its own..."
+	@git push origin refs/tags/$(VERSION)
 	@echo ""
 	@echo "✅ Tags pushed to origin"
 
