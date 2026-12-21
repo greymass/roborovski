@@ -536,3 +536,102 @@ func TestResetNotifiesOnceWithQueriesRacingThePoll(t *testing.T) {
 	expectServed(t, s, 10000, Ready)
 	expectRetained(t, s, 10000)
 }
+
+func TestQueryAboveServedHeadSeesABlockPublishedBetweenPolls(t *testing.T) {
+	dir := t.TempDir()
+	core, abi := filepath.Join(dir, "core"), filepath.Join(dir, "core", "abis")
+	w := openWriter(t, core, abi)
+	defer w.close()
+	w.write(t, 2, 5000)
+	w.commit(t)
+
+	rec := &recorder{}
+	s := NewStore(core, corereader.QueryReaderOptions(), rec.hooks())
+	defer s.Close()
+	poll(t, s)
+	expectServed(t, s, 5000, Ready)
+
+	w.write(t, 5001, 5010)
+	w.commit(t)
+	if data, err := s.GetBlock(5005); err != nil || !bytes.Equal(data, blob(5005)) {
+		t.Fatalf("block 5005 published after the last poll: %v", err)
+	}
+	if got := s.GetHead(); got != 5010 {
+		t.Fatalf("served head %d after the query, want 5010", got)
+	}
+	expectRange(t, rec.take(), 5001, 5010)
+
+	w.write(t, 5011, 5020)
+	w.commit(t)
+	if n, err := s.GetBlockByGlob(uint64(5015)*10 + 5); err != nil || n != 5015 {
+		t.Fatalf("glob in block 5015 published after the last poll: %d, %v", n, err)
+	}
+	expectRange(t, rec.take(), 5011, 5020)
+
+	w.write(t, 5021, 5030)
+	if _, err := s.GetBlock(5025); !errors.Is(err, appendlog.ErrNotFound) {
+		t.Fatalf("uncommitted block 5025: err = %v, want ErrNotFound", err)
+	}
+	poll(t, s)
+	expectServed(t, s, 5020, Ready)
+	if got := rec.take(); len(got) != 0 {
+		t.Fatalf("polls broadcast %v with nothing newly published", got)
+	}
+}
+
+func TestQueriesAndPollsBroadcastEachPublishedBlockOnce(t *testing.T) {
+	dir := t.TempDir()
+	core, abi := filepath.Join(dir, "core"), filepath.Join(dir, "core", "abis")
+	w := openWriter(t, core, abi)
+	defer w.close()
+	w.write(t, 2, 5000)
+	w.commit(t)
+
+	rec := &recorder{}
+	s := NewStore(core, corereader.QueryReaderOptions(), rec.hooks())
+	defer s.Close()
+	poll(t, s)
+
+	var published atomic.Uint32
+	published.Store(5000)
+	var stop atomic.Bool
+	var misses atomic.Int64
+	var workers sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for !stop.Load() {
+				n := published.Load()
+				if data, err := s.GetBlock(n); err != nil || !bytes.Equal(data, blob(n)) {
+					misses.Add(1)
+				}
+			}
+		}()
+	}
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		for !stop.Load() {
+			if err := s.Poll(); err != nil {
+				t.Errorf("poll: %v", err)
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+
+	for from := uint32(5001); from < 7000; from += 50 {
+		w.write(t, from, from+49)
+		w.commit(t)
+		published.Store(from + 49)
+	}
+	stop.Store(true)
+	workers.Wait()
+
+	if m := misses.Load(); m != 0 {
+		t.Fatalf("%d queries for a published block were not answered", m)
+	}
+	poll(t, s)
+	expectRange(t, rec.take(), 5001, 7000)
+}

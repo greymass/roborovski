@@ -56,6 +56,8 @@ type Store struct {
 	reader *corereader.SliceReader
 
 	served      atomic.Uint32
+	pollMu      sync.Mutex
+	polls       atomic.Uint64
 	state       atomic.Int32
 	manifest    atomic.Pointer[coremanifest.Manifest]
 	manifestAt  atomic.Int64
@@ -116,14 +118,29 @@ func (s *Store) CheckStorage() error {
 
 // Poll reads the published view and moves the served view to it, then verifies the ABI cache. It is called every 100 ms.
 func (s *Store) Poll() error {
+	s.pollMu.Lock()
 	err := s.pollCore()
+	s.pollMu.Unlock()
 	if s.abi != nil {
 		s.abi.poll()
 	}
 	return err
 }
 
+// catchUp polls the published view for a query that asked above the served head, unless a poll began since the query did.
+func (s *Store) catchUp(seen uint64) {
+	s.pollMu.Lock()
+	defer s.pollMu.Unlock()
+	if s.polls.Load() != seen {
+		return
+	}
+	if err := s.pollCore(); err != nil {
+		logger.Printf("warning", "Poll of the published view for a query above the served head: %v", err)
+	}
+}
+
 func (s *Store) pollCore() error {
+	s.polls.Add(1)
 	r := s.currentReader()
 	if r == nil {
 		if _, err := coremanifest.ReadPublished(s.root); err != nil {
@@ -286,6 +303,10 @@ func tailPastManifest(root string, m *coremanifest.Manifest) (bool, error) {
 }
 
 func (s *Store) GetBlock(blockNum uint32) ([]byte, error) {
+	seen := s.polls.Load()
+	if blockNum > s.served.Load() {
+		s.catchUp(seen)
+	}
 	r := s.currentReader()
 	if r == nil || blockNum == 0 || blockNum > s.served.Load() {
 		return nil, appendlog.ErrNotFound
@@ -302,9 +323,16 @@ func (s *Store) GetBlockByGlob(glob uint64) (uint32, error) {
 	if r == nil {
 		return 0, appendlog.ErrNotFound
 	}
+	seen := s.polls.Load()
 	blockNum, err := r.GetBlockByGlob(glob)
-	if err != nil || blockNum > s.served.Load() {
+	if err != nil {
 		return 0, appendlog.ErrNotFound
+	}
+	if blockNum > s.served.Load() {
+		s.catchUp(seen)
+		if blockNum > s.served.Load() {
+			return 0, appendlog.ErrNotFound
+		}
 	}
 	return blockNum, nil
 }
