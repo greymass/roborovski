@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -364,6 +365,68 @@ func TestHealthProbeRequiresCompleteResponse(t *testing.T) {
 	})}
 	if err := healthProbe(client, "http://backend")(context.Background()); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("truncated health response: %v", err)
+	}
+}
+
+func TestHealthProbeTakesAnyAnswerBelow500(t *testing.T) {
+	for _, tc := range []struct {
+		status  int
+		healthy bool
+	}{
+		{http.StatusOK, true},
+		{http.StatusNotFound, true},
+		{http.StatusMethodNotAllowed, true},
+		{http.StatusInternalServerError, false},
+		{http.StatusBadGateway, false},
+		{http.StatusServiceUnavailable, false},
+	} {
+		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(""))}, nil
+		})}
+		err := healthProbe(client, "http://backend")(context.Background())
+		if (err == nil) != tc.healthy {
+			t.Errorf("status %d: err = %v, want healthy %v", tc.status, err, tc.healthy)
+		}
+	}
+}
+
+func TestProxyCircuitClosesForBackendWithoutHealth(t *testing.T) {
+	var down atomic.Bool
+	down.Store(true)
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				conn.Close()
+			}
+			return
+		}
+		if r.URL.Path == "/health" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	p := NewProxy(false)
+	if err := p.AddBackend("/v1/shipload", "", backend.URL, 5, 0, nil, CircuitSettings{Threshold: 2, OpenDuration: 20 * time.Millisecond}); err != nil {
+		t.Fatal(err)
+	}
+	circuit := p.routes[0].Backend.Circuit
+	circuit.probeGap = 5 * time.Millisecond
+	for range 2 {
+		p.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/v1/shipload/state", nil))
+	}
+	if !circuit.IsOpen() {
+		t.Fatal("dropped connections did not open the circuit")
+	}
+	down.Store(false)
+	waitFor(t, "circuit to close", func() bool { return !circuit.IsOpen() })
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/shipload/state", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200 once the backend is back", rec.Code)
 	}
 }
 

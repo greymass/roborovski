@@ -216,7 +216,7 @@ func healthProbe(client *http.Client, baseURL string) func(ctx context.Context) 
 		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
 			return err
 		}
-		if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode >= http.StatusInternalServerError {
 			return fmt.Errorf("health returned %d", resp.StatusCode)
 		}
 		return nil
