@@ -3,6 +3,8 @@ package internal
 import (
 	"cmp"
 	"fmt"
+	"math"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -171,57 +173,11 @@ func (m *Merger) MergeEntries(entries []Entry) (MergeStats, error) {
 	if len(entries) == 0 {
 		return stats, nil
 	}
-
-	groups := groupByAccount(entries)
-
-	type result struct {
-		chunks []ChunkToWrite
-		err    error
+	if len(entries) > math.MaxInt32 {
+		return stats, fmt.Errorf("merge of %d entries exceeds int32 indices", len(entries))
 	}
 
-	aaChan := make(chan result, 1)
-	caChan := make(chan result, 1)
-	cwChan := make(chan result, 1)
-
-	go func() {
-		chunks, err := m.buildAllActionsFromIndices(entries, groups)
-		aaChan <- result{chunks, err}
-	}()
-
-	go func() {
-		chunks, err := m.buildContractActionFromIndices(entries, groups)
-		caChan <- result{chunks, err}
-	}()
-
-	go func() {
-		chunks, err := m.buildContractWildcardFromIndices(entries, groups)
-		cwChan <- result{chunks, err}
-	}()
-
-	aaResult := <-aaChan
-	if aaResult.err != nil {
-		return stats, aaResult.err
-	}
-
-	caResult := <-caChan
-	if caResult.err != nil {
-		return stats, caResult.err
-	}
-
-	cwResult := <-cwChan
-	if cwResult.err != nil {
-		return stats, cwResult.err
-	}
-
-	allChunks := make([]ChunkToWrite, 0, len(aaResult.chunks)+len(caResult.chunks)+len(cwResult.chunks))
-	allChunks = append(allChunks, aaResult.chunks...)
-	allChunks = append(allChunks, caResult.chunks...)
-	allChunks = append(allChunks, cwResult.chunks...)
-
-	stats.AllActionsChunks = len(aaResult.chunks)
-	stats.ContractActionChunks = len(caResult.chunks)
-	stats.ContractWildcardChunks = len(cwResult.chunks)
-	stats.ChunksWritten = len(allChunks)
+	allChunks, stats := buildMergeChunks(entries, runtime.GOMAXPROCS(0))
 
 	if err := m.writeChunks(allChunks); err != nil {
 		return stats, err
@@ -252,585 +208,307 @@ func (m *Merger) writeChunks(chunks []ChunkToWrite) error {
 	return batch.Commit(pebble.NoSync)
 }
 
-func (m *Merger) buildAllActionsFromIndices(entries []Entry, groups []accountGroup) ([]ChunkToWrite, error) {
-	if len(groups) == 0 {
-		return nil, nil
-	}
+const (
+	mergeBucketBits = 12
+	mergeBuckets    = 1 << mergeBucketBits
+)
 
-	numWorkers := 8
-	if len(groups) < numWorkers {
-		numWorkers = len(groups)
-	}
-
-	groupChan := make(chan accountGroup, len(groups))
-	for _, g := range groups {
-		groupChan <- g
-	}
-	close(groupChan)
-
-	type workerResult struct {
-		chunks []ChunkToWrite
-	}
-	resultChan := make(chan workerResult, numWorkers)
-
-	var wg sync.WaitGroup
-	for w := 0; w < numWorkers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			var localChunks []ChunkToWrite
-
-			for g := range groupChan {
-				chunks := buildAAChunksForAccount(entries, g)
-				localChunks = append(localChunks, chunks...)
-			}
-
-			resultChan <- workerResult{chunks: localChunks}
-		}()
-	}
-
-	go func() {
-		wg.Wait()
-		close(resultChan)
-	}()
-
-	var allChunks []ChunkToWrite
-	for res := range resultChan {
-		allChunks = append(allChunks, res.chunks...)
-	}
-
-	return allChunks, nil
+func mergeBucket(account uint64) int {
+	return int((account * 0x9E3779B97F4A7C15) >> (64 - mergeBucketBits))
 }
 
-func (m *Merger) buildContractActionFromIndices(entries []Entry, groups []accountGroup) ([]ChunkToWrite, error) {
-	if len(groups) == 0 {
-		return nil, nil
+func buildMergeChunks(entries []Entry, workers int) ([]ChunkToWrite, MergeStats) {
+	workers = max(workers, 1)
+	perm, bucketStart := partitionByAccount(entries, workers)
+
+	order := make([]int, mergeBuckets)
+	for b := range order {
+		order[b] = b
 	}
-
-	numWorkers := 8
-	if len(groups) < numWorkers {
-		numWorkers = len(groups)
-	}
-
-	groupChan := make(chan accountGroup, len(groups))
-	for _, g := range groups {
-		groupChan <- g
-	}
-	close(groupChan)
-
-	type workerResult struct {
-		chunks []ChunkToWrite
-	}
-	resultChan := make(chan workerResult, numWorkers)
-
-	var wg sync.WaitGroup
-	for w := 0; w < numWorkers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			var localChunks []ChunkToWrite
-
-			for g := range groupChan {
-				chunks := buildCAChunksForAccount(entries, g)
-				localChunks = append(localChunks, chunks...)
-			}
-
-			resultChan <- workerResult{chunks: localChunks}
-		}()
-	}
-
-	go func() {
-		wg.Wait()
-		close(resultChan)
-	}()
-
-	var allChunks []ChunkToWrite
-	for res := range resultChan {
-		allChunks = append(allChunks, res.chunks...)
-	}
-
-	return allChunks, nil
-}
-
-func (m *Merger) buildContractWildcardFromIndices(entries []Entry, groups []accountGroup) ([]ChunkToWrite, error) {
-	if len(groups) == 0 {
-		return nil, nil
-	}
-
-	numWorkers := 8
-	if len(groups) < numWorkers {
-		numWorkers = len(groups)
-	}
-
-	groupChan := make(chan accountGroup, len(groups))
-	for _, g := range groups {
-		groupChan <- g
-	}
-	close(groupChan)
-
-	type workerResult struct {
-		chunks []ChunkToWrite
-	}
-	resultChan := make(chan workerResult, numWorkers)
-
-	var wg sync.WaitGroup
-	for w := 0; w < numWorkers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			var localChunks []ChunkToWrite
-
-			for g := range groupChan {
-				chunks := buildCWChunksForAccount(entries, g)
-				localChunks = append(localChunks, chunks...)
-			}
-
-			resultChan <- workerResult{chunks: localChunks}
-		}()
-	}
-
-	go func() {
-		wg.Wait()
-		close(resultChan)
-	}()
-
-	var allChunks []ChunkToWrite
-	for res := range resultChan {
-		allChunks = append(allChunks, res.chunks...)
-	}
-
-	return allChunks, nil
-}
-
-func buildAAChunksForAccount(entries []Entry, g accountGroup) []ChunkToWrite {
-	sortedIndices := make([]int32, len(g.indices))
-	copy(sortedIndices, g.indices)
-
-	sortIndicesByGlobalSeq(sortedIndices, entries)
-
-	var chunks []ChunkToWrite
-	currentSeqs := make([]uint64, 0, min(len(g.indices), ChunkSize))
-
-	for _, idx := range sortedIndices {
-		currentSeqs = append(currentSeqs, entries[idx].GlobalSeq)
-
-		if len(currentSeqs) >= ChunkSize {
-			baseSeq := currentSeqs[0]
-			encoded, _ := EncodeLeanChunk(baseSeq, currentSeqs)
-			chunks = append(chunks, ChunkToWrite{
-				IndexType: PrefixAccountActions,
-				Account:   g.account,
-				BaseSeq:   baseSeq,
-				Encoded:   encoded,
-			})
-			currentSeqs = currentSeqs[:0]
-		}
-	}
-
-	if len(currentSeqs) > 0 {
-		baseSeq := currentSeqs[0]
-		encoded, _ := EncodeLeanChunk(baseSeq, currentSeqs)
-		chunks = append(chunks, ChunkToWrite{
-			IndexType: PrefixAccountActions,
-			Account:   g.account,
-			BaseSeq:   baseSeq,
-			Encoded:   encoded,
-		})
-	}
-
-	return chunks
-}
-
-func buildCAChunksForAccount(entries []Entry, g accountGroup) []ChunkToWrite {
-	sortedIndices := make([]int32, len(g.indices))
-	copy(sortedIndices, g.indices)
-
-	sortIndicesByContractAction(sortedIndices, entries)
-
-	var chunks []ChunkToWrite
-	var currentKey ContractActionKey
-	currentSeqs := make([]uint64, 0, min(len(g.indices), ChunkSize))
-
-	for _, idx := range sortedIndices {
-		e := &entries[idx]
-		key := ContractActionKey{Account: g.account, Contract: e.Contract, Action: e.Action}
-
-		if key != currentKey && len(currentSeqs) > 0 {
-			baseSeq := currentSeqs[0]
-			encoded, _ := EncodeLeanChunk(baseSeq, currentSeqs)
-			chunks = append(chunks, ChunkToWrite{
-				IndexType: PrefixContractAction,
-				Account:   currentKey.Account,
-				Contract:  currentKey.Contract,
-				Action:    currentKey.Action,
-				BaseSeq:   baseSeq,
-				Encoded:   encoded,
-			})
-			currentSeqs = currentSeqs[:0]
-		}
-
-		currentKey = key
-		currentSeqs = append(currentSeqs, e.GlobalSeq)
-
-		if len(currentSeqs) >= ChunkSize {
-			baseSeq := currentSeqs[0]
-			encoded, _ := EncodeLeanChunk(baseSeq, currentSeqs)
-			chunks = append(chunks, ChunkToWrite{
-				IndexType: PrefixContractAction,
-				Account:   currentKey.Account,
-				Contract:  currentKey.Contract,
-				Action:    currentKey.Action,
-				BaseSeq:   baseSeq,
-				Encoded:   encoded,
-			})
-			currentSeqs = currentSeqs[:0]
-		}
-	}
-
-	if len(currentSeqs) > 0 {
-		baseSeq := currentSeqs[0]
-		encoded, _ := EncodeLeanChunk(baseSeq, currentSeqs)
-		chunks = append(chunks, ChunkToWrite{
-			IndexType: PrefixContractAction,
-			Account:   currentKey.Account,
-			Contract:  currentKey.Contract,
-			Action:    currentKey.Action,
-			BaseSeq:   baseSeq,
-			Encoded:   encoded,
-		})
-	}
-
-	return chunks
-}
-
-func buildCWChunksForAccount(entries []Entry, g accountGroup) []ChunkToWrite {
-	sortedIndices := make([]int32, len(g.indices))
-	copy(sortedIndices, g.indices)
-
-	sortIndicesByContractSeq(sortedIndices, entries)
-
-	var chunks []ChunkToWrite
-	var currentKey ContractWildcardKey
-	currentSeqs := make([]uint64, 0, min(len(g.indices), ChunkSize))
-
-	for _, idx := range sortedIndices {
-		e := &entries[idx]
-		key := ContractWildcardKey{Account: g.account, Contract: e.Contract}
-
-		if key != currentKey && len(currentSeqs) > 0 {
-			baseSeq := currentSeqs[0]
-			encoded, _ := EncodeLeanChunk(baseSeq, currentSeqs)
-			chunks = append(chunks, ChunkToWrite{
-				IndexType: PrefixContractWildcard,
-				Account:   currentKey.Account,
-				Contract:  currentKey.Contract,
-				BaseSeq:   baseSeq,
-				Encoded:   encoded,
-			})
-			currentSeqs = currentSeqs[:0]
-		}
-
-		currentKey = key
-		currentSeqs = append(currentSeqs, e.GlobalSeq)
-
-		if len(currentSeqs) >= ChunkSize {
-			baseSeq := currentSeqs[0]
-			encoded, _ := EncodeLeanChunk(baseSeq, currentSeqs)
-			chunks = append(chunks, ChunkToWrite{
-				IndexType: PrefixContractWildcard,
-				Account:   currentKey.Account,
-				Contract:  currentKey.Contract,
-				BaseSeq:   baseSeq,
-				Encoded:   encoded,
-			})
-			currentSeqs = currentSeqs[:0]
-		}
-	}
-
-	if len(currentSeqs) > 0 {
-		baseSeq := currentSeqs[0]
-		encoded, _ := EncodeLeanChunk(baseSeq, currentSeqs)
-		chunks = append(chunks, ChunkToWrite{
-			IndexType: PrefixContractWildcard,
-			Account:   currentKey.Account,
-			Contract:  currentKey.Contract,
-			BaseSeq:   baseSeq,
-			Encoded:   encoded,
-		})
-	}
-
-	return chunks
-}
-
-func sortIndicesByGlobalSeq(indices []int32, entries []Entry) {
-	n := len(indices)
-	if n < 2 {
-		return
-	}
-
-	for i := 1; i < n; i++ {
-		for j := i; j > 0 && entries[indices[j-1]].GlobalSeq > entries[indices[j]].GlobalSeq; j-- {
-			indices[j-1], indices[j] = indices[j], indices[j-1]
-		}
-	}
-}
-
-const parallelIndexSortThreshold = 100_000
-
-type chunkRange struct {
-	start, end int
-}
-
-func mergeInto(dst, src []int32, a, b chunkRange, less func(i, j int32) bool) int {
-	i, j, k := a.start, b.start, a.start
-	for i < a.end && j < b.end {
-		if less(src[i], src[j]) {
-			dst[k] = src[i]
-			i++
-		} else {
-			dst[k] = src[j]
-			j++
-		}
-		k++
-	}
-	for i < a.end {
-		dst[k] = src[i]
-		i++
-		k++
-	}
-	for j < b.end {
-		dst[k] = src[j]
-		j++
-		k++
-	}
-	return k
-}
-
-func sortIndicesByContractAction(indices []int32, entries []Entry) {
-	n := len(indices)
-	if n < parallelIndexSortThreshold {
-		slices.SortFunc(indices, func(i, j int32) int {
-			a, b := &entries[i], &entries[j]
-			if c := cmp.Compare(a.Contract, b.Contract); c != 0 {
-				return c
-			}
-			if c := cmp.Compare(a.Action, b.Action); c != 0 {
-				return c
-			}
-			return cmp.Compare(a.GlobalSeq, b.GlobalSeq)
-		})
-		return
-	}
-
-	numGoroutines := 16
-	chunkSize := (n + numGoroutines - 1) / numGoroutines
-
-	buf1 := getSortBuf(n)
-	buf2 := getSortBuf(n)
-	copy(buf1, indices)
-
-	ranges := make([]chunkRange, 0, numGoroutines)
-	for i := 0; i < n; i += chunkSize {
-		end := i + chunkSize
-		if end > n {
-			end = n
-		}
-		ranges = append(ranges, chunkRange{i, end})
-	}
-
-	var wg sync.WaitGroup
-	wg.Add(len(ranges))
-	for _, r := range ranges {
-		go func(start, end int) {
-			defer wg.Done()
-			slices.SortFunc(buf1[start:end], func(i, j int32) int {
-				a, b := &entries[i], &entries[j]
-				if c := cmp.Compare(a.Contract, b.Contract); c != 0 {
-					return c
-				}
-				if c := cmp.Compare(a.Action, b.Action); c != 0 {
-					return c
-				}
-				return cmp.Compare(a.GlobalSeq, b.GlobalSeq)
-			})
-		}(r.start, r.end)
-	}
-	wg.Wait()
-
-	less := func(i, j int32) bool {
-		a, b := &entries[i], &entries[j]
-		if a.Contract != b.Contract {
-			return a.Contract < b.Contract
-		}
-		if a.Action != b.Action {
-			return a.Action < b.Action
-		}
-		return a.GlobalSeq < b.GlobalSeq
-	}
-
-	src, dst := buf1, buf2
-	for len(ranges) > 1 {
-		newRanges := make([]chunkRange, 0, (len(ranges)+1)/2)
-		wg.Add(len(ranges) / 2)
-
-		for i := 0; i < len(ranges)-1; i += 2 {
-			go func(a, b chunkRange) {
-				defer wg.Done()
-				mergeInto(dst, src, a, b, less)
-			}(ranges[i], ranges[i+1])
-			newRanges = append(newRanges, chunkRange{ranges[i].start, ranges[i+1].end})
-		}
-
-		if len(ranges)%2 == 1 {
-			last := ranges[len(ranges)-1]
-			copy(dst[last.start:last.end], src[last.start:last.end])
-			newRanges = append(newRanges, last)
-		}
-
-		wg.Wait()
-		ranges = newRanges
-		src, dst = dst, src
-	}
-
-	if &src[0] != &indices[0] {
-		copy(indices, src)
-	}
-
-	putSortBuf(buf1)
-	putSortBuf(buf2)
-}
-
-func sortIndicesByContractSeq(indices []int32, entries []Entry) {
-	n := len(indices)
-	if n < parallelIndexSortThreshold {
-		slices.SortFunc(indices, func(i, j int32) int {
-			a, b := &entries[i], &entries[j]
-			if c := cmp.Compare(a.Contract, b.Contract); c != 0 {
-				return c
-			}
-			return cmp.Compare(a.GlobalSeq, b.GlobalSeq)
-		})
-		return
-	}
-
-	numGoroutines := 16
-	chunkSize := (n + numGoroutines - 1) / numGoroutines
-
-	buf1 := getSortBuf(n)
-	buf2 := getSortBuf(n)
-	copy(buf1, indices)
-
-	ranges := make([]chunkRange, 0, numGoroutines)
-	for i := 0; i < n; i += chunkSize {
-		end := i + chunkSize
-		if end > n {
-			end = n
-		}
-		ranges = append(ranges, chunkRange{i, end})
-	}
-
-	var wg sync.WaitGroup
-	wg.Add(len(ranges))
-	for _, r := range ranges {
-		go func(start, end int) {
-			defer wg.Done()
-			slices.SortFunc(buf1[start:end], func(i, j int32) int {
-				a, b := &entries[i], &entries[j]
-				if c := cmp.Compare(a.Contract, b.Contract); c != 0 {
-					return c
-				}
-				return cmp.Compare(a.GlobalSeq, b.GlobalSeq)
-			})
-		}(r.start, r.end)
-	}
-	wg.Wait()
-
-	less := func(i, j int32) bool {
-		a, b := &entries[i], &entries[j]
-		if a.Contract != b.Contract {
-			return a.Contract < b.Contract
-		}
-		return a.GlobalSeq < b.GlobalSeq
-	}
-
-	src, dst := buf1, buf2
-	for len(ranges) > 1 {
-		newRanges := make([]chunkRange, 0, (len(ranges)+1)/2)
-		wg.Add(len(ranges) / 2)
-
-		for i := 0; i < len(ranges)-1; i += 2 {
-			go func(a, b chunkRange) {
-				defer wg.Done()
-				mergeInto(dst, src, a, b, less)
-			}(ranges[i], ranges[i+1])
-			newRanges = append(newRanges, chunkRange{ranges[i].start, ranges[i+1].end})
-		}
-
-		if len(ranges)%2 == 1 {
-			last := ranges[len(ranges)-1]
-			copy(dst[last.start:last.end], src[last.start:last.end])
-			newRanges = append(newRanges, last)
-		}
-
-		wg.Wait()
-		ranges = newRanges
-		src, dst = dst, src
-	}
-
-	if &src[0] != &indices[0] {
-		copy(indices, src)
-	}
-
-	putSortBuf(buf1)
-	putSortBuf(buf2)
-}
-
-var sortBufPool = sync.Pool{}
-
-func getSortBuf(n int) []int32 {
-	if v := sortBufPool.Get(); v != nil {
-		if buf := v.([]int32); cap(buf) >= n {
-			return buf[:n]
-		}
-	}
-	return make([]int32, n)
-}
-
-func putSortBuf(buf []int32) {
-	sortBufPool.Put(buf[:0])
-}
-
-type accountGroup struct {
-	account uint64
-	indices []int32
-}
-
-func groupByAccount(entries []Entry) []accountGroup {
-	counts := make(map[uint64]int32)
-	for i := range entries {
-		counts[entries[i].Account]++
-	}
-
-	groups := make(map[uint64][]int32, len(counts))
-	for account, count := range counts {
-		groups[account] = make([]int32, 0, count)
-	}
-
-	for i := range entries {
-		acc := entries[i].Account
-		groups[acc] = append(groups[acc], int32(i))
-	}
-
-	result := make([]accountGroup, 0, len(groups))
-	for account, indices := range groups {
-		result = append(result, accountGroup{account: account, indices: indices})
-	}
-
-	slices.SortFunc(result, func(a, b accountGroup) int {
-		return cmp.Compare(a.account, b.account)
+	slices.SortFunc(order, func(a, b int) int {
+		return cmp.Compare(bucketStart[b+1]-bucketStart[b], bucketStart[a+1]-bucketStart[a])
 	})
 
-	return result
+	mergeWorkers := make([]*mergeWorker, workers)
+	var next atomic.Int32
+	var wg sync.WaitGroup
+	for i := range mergeWorkers {
+		w := &mergeWorker{entries: entries}
+		mergeWorkers[i] = w
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				k := int(next.Add(1)) - 1
+				if k >= mergeBuckets {
+					return
+				}
+				b := order[k]
+				if lo, hi := bucketStart[b], bucketStart[b+1]; lo < hi {
+					w.groupBucket(perm[lo:hi])
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	total := 0
+	for _, w := range mergeWorkers {
+		total += len(w.chunks)
+	}
+	allChunks := make([]ChunkToWrite, 0, total)
+	for _, w := range mergeWorkers {
+		allChunks = append(allChunks, w.chunks...)
+	}
+
+	stats := MergeStats{EntriesProcessed: len(entries), ChunksWritten: len(allChunks)}
+	for i := range allChunks {
+		switch allChunks[i].IndexType {
+		case PrefixAccountActions:
+			stats.AllActionsChunks++
+		case PrefixContractAction:
+			stats.ContractActionChunks++
+		case PrefixContractWildcard:
+			stats.ContractWildcardChunks++
+		}
+	}
+
+	return allChunks, stats
+}
+
+// partitionByAccount returns entry indices grouped by account bucket, ascending within each bucket.
+func partitionByAccount(entries []Entry, workers int) (perm []int32, bucketStart []int32) {
+	stripe := (len(entries) + workers - 1) / workers
+	offsets := make([][]int32, workers)
+	var wg sync.WaitGroup
+	for w := range workers {
+		lo, hi := min(w*stripe, len(entries)), min((w+1)*stripe, len(entries))
+		counts := make([]int32, mergeBuckets)
+		offsets[w] = counts
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := lo; i < hi; i++ {
+				counts[mergeBucket(entries[i].Account)]++
+			}
+		}()
+	}
+	wg.Wait()
+
+	bucketStart = make([]int32, mergeBuckets+1)
+	var off int32
+	for b := range mergeBuckets {
+		bucketStart[b] = off
+		for w := range workers {
+			n := offsets[w][b]
+			offsets[w][b] = off
+			off += n
+		}
+	}
+	bucketStart[mergeBuckets] = off
+
+	perm = make([]int32, len(entries))
+	for w := range workers {
+		lo, hi := min(w*stripe, len(entries)), min((w+1)*stripe, len(entries))
+		next := offsets[w]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := lo; i < hi; i++ {
+				b := mergeBucket(entries[i].Account)
+				perm[next[b]] = int32(i)
+				next[b]++
+			}
+		}()
+	}
+	wg.Wait()
+
+	return perm, bucketStart
+}
+
+type mergeWorker struct {
+	entries []Entry
+
+	accounts        keyTable
+	contractActions keyTable
+	contracts       keyTable
+
+	accountID    []int32
+	accountStart []int32
+	accountNext  []int32
+	grouped      []int32
+
+	seqs     []uint64
+	caID     []int32
+	cwID     []int32
+	keyStart []int32
+	keyNext  []int32
+	keySeqs  []uint64
+
+	chunks []ChunkToWrite
+}
+
+func (w *mergeWorker) groupBucket(idxs []int32) {
+	w.accounts.reset()
+	w.accountID = resize(w.accountID, len(idxs))
+	for j, i := range idxs {
+		w.accountID[j] = w.accounts.lookup(w.entries[i].Account, 0)
+	}
+
+	n := w.accounts.len()
+	w.accountStart, w.accountNext = groupOffsets(w.accountStart, w.accountNext, w.accountID, n)
+	w.grouped = resize(w.grouped, len(idxs))
+	for j, id := range w.accountID {
+		w.grouped[w.accountNext[id]] = idxs[j]
+		w.accountNext[id]++
+	}
+
+	for a := range n {
+		w.buildAccount(w.accounts.keysA[a], w.grouped[w.accountStart[a]:w.accountStart[a+1]])
+	}
+}
+
+func (w *mergeWorker) buildAccount(account uint64, idxs []int32) {
+	w.contractActions.reset()
+	w.contracts.reset()
+	w.seqs = resize(w.seqs, len(idxs))
+	w.caID = resize(w.caID, len(idxs))
+	w.cwID = resize(w.cwID, len(idxs))
+	for j, i := range idxs {
+		e := &w.entries[i]
+		w.seqs[j] = e.GlobalSeq
+		w.caID[j] = w.contractActions.lookup(e.Contract, e.Action)
+		w.cwID[j] = w.contracts.lookup(e.Contract, 0)
+	}
+
+	w.emitByKey(PrefixContractAction, account, &w.contractActions, w.caID)
+	w.emitByKey(PrefixContractWildcard, account, &w.contracts, w.cwID)
+	// Last, because emit may sort w.seqs in place.
+	w.emit(PrefixAccountActions, account, 0, 0, w.seqs)
+}
+
+func (w *mergeWorker) emitByKey(indexType byte, account uint64, keys *keyTable, ids []int32) {
+	n := keys.len()
+	w.keyStart, w.keyNext = groupOffsets(w.keyStart, w.keyNext, ids, n)
+	w.keySeqs = resize(w.keySeqs, len(ids))
+	for j, id := range ids {
+		w.keySeqs[w.keyNext[id]] = w.seqs[j]
+		w.keyNext[id]++
+	}
+
+	for k := range n {
+		w.emit(indexType, account, keys.keysA[k], keys.keysB[k], w.keySeqs[w.keyStart[k]:w.keyStart[k+1]])
+	}
+}
+
+func (w *mergeWorker) emit(indexType byte, account, contract, action uint64, seqs []uint64) {
+	if !slices.IsSorted(seqs) {
+		slices.Sort(seqs)
+	}
+	for len(seqs) > 0 {
+		n := min(len(seqs), ChunkSize)
+		encoded, _ := EncodeLeanChunk(seqs[0], seqs[:n])
+		w.chunks = append(w.chunks, ChunkToWrite{
+			IndexType: indexType,
+			Account:   account,
+			Contract:  contract,
+			Action:    action,
+			BaseSeq:   seqs[0],
+			Encoded:   encoded,
+		})
+		seqs = seqs[n:]
+	}
+}
+
+func groupOffsets(starts, next, ids []int32, n int) ([]int32, []int32) {
+	starts = resize(starts, n+1)
+	clear(starts)
+	for _, id := range ids {
+		starts[id+1]++
+	}
+	for k := 1; k <= n; k++ {
+		starts[k] += starts[k-1]
+	}
+	next = append(next[:0], starts[:n]...)
+	return starts, next
+}
+
+func resize[T any](s []T, n int) []T {
+	if cap(s) < n {
+		return make([]T, n)
+	}
+	return s[:n]
+}
+
+// keyTable assigns dense ids to (a, b) keys in first-seen order; a generation stamp makes reset O(1).
+type keyTable struct {
+	slotA   []uint64
+	slotB   []uint64
+	slotID  []int32
+	slotGen []uint32
+	gen     uint32
+
+	keysA []uint64
+	keysB []uint64
+}
+
+func (t *keyTable) reset() {
+	t.gen++
+	if t.gen == 0 {
+		clear(t.slotGen)
+		t.gen = 1
+	}
+	t.keysA = t.keysA[:0]
+	t.keysB = t.keysB[:0]
+}
+
+func (t *keyTable) len() int {
+	return len(t.keysA)
+}
+
+func (t *keyTable) lookup(a, b uint64) int32 {
+	if 2*(len(t.keysA)+1) > len(t.slotGen) {
+		t.grow()
+	}
+	mask := uint64(len(t.slotGen) - 1)
+	for s := keyHash(a, b) & mask; ; s = (s + 1) & mask {
+		if t.slotGen[s] != t.gen {
+			id := int32(len(t.keysA))
+			t.slotA[s], t.slotB[s], t.slotID[s], t.slotGen[s] = a, b, id, t.gen
+			t.keysA = append(t.keysA, a)
+			t.keysB = append(t.keysB, b)
+			return id
+		}
+		if t.slotA[s] == a && t.slotB[s] == b {
+			return t.slotID[s]
+		}
+	}
+}
+
+func (t *keyTable) grow() {
+	size := max(64, 2*len(t.slotGen))
+	t.slotA = make([]uint64, size)
+	t.slotB = make([]uint64, size)
+	t.slotID = make([]int32, size)
+	t.slotGen = make([]uint32, size)
+	t.gen = 1
+	mask := uint64(size - 1)
+	for id := range t.keysA {
+		a, b := t.keysA[id], t.keysB[id]
+		s := keyHash(a, b) & mask
+		for t.slotGen[s] == t.gen {
+			s = (s + 1) & mask
+		}
+		t.slotA[s], t.slotB[s], t.slotID[s], t.slotGen[s] = a, b, int32(id), t.gen
+	}
+}
+
+func keyHash(a, b uint64) uint64 {
+	h := a*0x9E3779B97F4A7C15 ^ b
+	h ^= h >> 33
+	h *= 0xFF51AFD7ED558CCD
+	h ^= h >> 33
+	return h
 }
 
 type ChunkToWrite struct {
