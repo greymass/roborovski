@@ -119,7 +119,8 @@ func main() {
 
 	memTableStopThreshold := cfg.MemTableStopThreshold
 	if memTableStopThreshold <= 0 {
-		memTableStopThreshold = (cfg.SyncMemoryGB * 1024) / memTableSizeMB
+		_, _, memtableShareMB := internal.BulkMemoryShares(cfg.SyncMemoryGB)
+		memTableStopThreshold = memtableShareMB / memTableSizeMB
 	}
 	if memTableStopThreshold < 4 {
 		memTableStopThreshold = 4
@@ -143,6 +144,8 @@ func main() {
 	logger.Printf("startup", "  memtable-size: %d MB (calculated)", memTableSizeMB)
 	logger.Printf("startup", "  memtable-threshold: %d (calculated, total buffer: %d MB)", memTableStopThreshold, totalMemTableBuffer)
 	logger.Printf("startup", "  bulk-commit-interval: %d blocks (calculated)", bulkCommitBlocks)
+	sliceBytes, commitEntries, _ := internal.BulkMemoryShares(cfg.SyncMemoryGB)
+	logger.Printf("startup", "  bulk-slice-budget: %.1f GB, bulk-commit-entries: %d (calculated)", float64(sliceBytes)/(1<<30), commitEntries)
 	if len(cfg.IgnoredActions) > 0 {
 		logger.Printf("startup", "  ignored-actions: %v", cfg.IgnoredActions)
 	}

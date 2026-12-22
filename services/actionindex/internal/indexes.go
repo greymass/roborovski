@@ -117,6 +117,13 @@ func (idx *Indexes) flushBulkBuffer() error {
 	return idx.bulkBuffer.WaitForMerge()
 }
 
+func (idx *Indexes) BulkPending() int {
+	if idx.bulkBuffer == nil {
+		return 0
+	}
+	return idx.bulkBuffer.Len()
+}
+
 func (idx *Indexes) IsBulkMode() bool {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()

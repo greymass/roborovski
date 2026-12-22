@@ -13,6 +13,14 @@ import (
 	"github.com/greymass/roborovski/libraries/logger"
 )
 
+const bulkEntryBytes = 128
+
+// BulkMemoryShares splits sync-memory-gb: half for parsed slices, a quarter each for the commit buffer and Pebble memtables.
+func BulkMemoryShares(syncMemoryGB int) (sliceBytes int64, commitEntries int, memtableMB int) {
+	total := int64(syncMemoryGB) << 30
+	return total / 2, int(total / 4 / bulkEntryBytes), syncMemoryGB * 1024 / 4
+}
+
 // calculateBulkCommitInterval computes the optimal commit interval based on memory budget.
 // More memory = can hold more blocks in memory before flushing to disk = less GC pressure.
 func calculateBulkCommitInterval(syncMemoryGB int) uint32 {
@@ -33,6 +41,7 @@ type Syncer struct {
 	broadcaster        *ActionBroadcaster
 	timing             *SyncTiming
 	bulkCommitInterval uint32
+	bulkCommitEntries  int
 
 	librarySyncer *corereader.Syncer
 	running       atomic.Bool
@@ -63,6 +72,7 @@ func NewSyncer(indexes ActionIndexer, store *Store, reader corereader.Reader, co
 	}
 
 	bulkCommitInterval := calculateBulkCommitInterval(config.SyncMemoryGB)
+	_, bulkCommitEntries, _ := BulkMemoryShares(config.SyncMemoryGB)
 
 	return &Syncer{
 		indexes:            indexes,
@@ -74,6 +84,7 @@ func NewSyncer(indexes ActionIndexer, store *Store, reader corereader.Reader, co
 		broadcaster:        broadcaster,
 		timing:             timing,
 		bulkCommitInterval: bulkCommitInterval,
+		bulkCommitEntries:  bulkCommitEntries,
 		stop:               make(chan struct{}),
 		done:               make(chan struct{}),
 	}
@@ -162,13 +173,16 @@ func (s *Syncer) syncLoop() {
 		}
 	}
 
+	sliceBytes, _, _ := BulkMemoryShares(s.config.SyncMemoryGB)
 	cfg := corereader.SyncConfig{
-		Workers:          workerCount,
-		BulkThreshold:    1000,
-		LogInterval:      logInterval,
-		ActionFilter:     s.combinedFilter(),
-		Debug:            s.config.Debug,
-		RetainActionData: s.broadcaster != nil,
+		Workers:            workerCount,
+		BulkThreshold:      1000,
+		LogInterval:        logInterval,
+		ActionFilter:       s.combinedFilter(),
+		Debug:              s.config.Debug,
+		RetainActionData:   s.broadcaster != nil,
+		BulkSkipActionData: true,
+		BulkMemoryBytes:    sliceBytes,
 	}
 
 	s.librarySyncer = corereader.NewSyncer(s.reader, cfg)
@@ -193,6 +207,7 @@ func (s *Syncer) syncLoop() {
 type AccountHistoryProcessor struct {
 	syncer             *Syncer
 	blocksProcessed    int
+	bulkCommits        int
 	lastProcessedBlock uint32
 	lastBlockTime      uint32
 	lastMaxSeq         uint64
@@ -460,7 +475,10 @@ func (p *AccountHistoryProcessor) fetchActionDataWithRetry(blockNum uint32, seqs
 }
 
 func (p *AccountHistoryProcessor) ShouldCommit(blocksProcessed int) bool {
-	return blocksProcessed >= int(p.syncer.bulkCommitInterval) || blocksProcessed < 50
+	if blocksProcessed >= int(p.syncer.bulkCommitInterval) || blocksProcessed < 50 {
+		return true
+	}
+	return p.syncer.bulkCommitEntries > 0 && p.syncer.indexes.BulkPending() >= p.syncer.bulkCommitEntries
 }
 
 func (p *AccountHistoryProcessor) Commit(currentBlock uint32, bulkMode bool) error {
@@ -473,8 +491,8 @@ func (p *AccountHistoryProcessor) Commit(currentBlock uint32, bulkMode bool) err
 
 	var withSync bool
 	if bulkMode {
-		commitCount := (currentBlock / p.syncer.bulkCommitInterval) % 10
-		withSync = commitCount == 0
+		p.bulkCommits++
+		withSync = p.bulkCommits%10 == 0
 	} else {
 		withSync = true
 	}

@@ -16,6 +16,10 @@ type SyncConfig struct {
 	ActionFilter     ActionFilterFunc
 	Debug            bool
 	RetainActionData bool
+	// BulkSkipActionData keeps action data out of bulk sync even when RetainActionData is set.
+	BulkSkipActionData bool
+	// BulkMemoryBytes bounds the parsed slices bulk sync holds at once; 0 leaves them unbounded.
+	BulkMemoryBytes int64
 }
 
 type SyncProgress struct {
@@ -173,6 +177,7 @@ type Syncer struct {
 	progressCb     ProgressCallback
 	dbSizeFunc     DBSizeFunc
 	bulkSyncTiming *BulkSyncTiming
+	budget         *byteBudget
 }
 
 func NewSyncer(reader interface{}, config SyncConfig) *Syncer {
@@ -378,8 +383,20 @@ type actionSliceWork struct {
 	sliceNum   uint32
 	sliceStart uint32
 	sliceEnd   uint32
+	globals    uint64
+	cost       int64
 	blocks     []Block
 	err        error
+}
+
+func sliceGlobals(infos []SliceInfo) map[uint32]uint64 {
+	globals := make(map[uint32]uint64, len(infos))
+	for _, info := range infos {
+		if info.GlobMin > 0 && info.GlobMax >= info.GlobMin {
+			globals[info.SliceNum] = info.GlobMax - info.GlobMin + 1
+		}
+	}
+	return globals
 }
 
 func (s *Syncer) bulkSyncParallel(sr *SliceReader, endBlock uint32, processor BatchProcessor) (uint32, error) {
@@ -390,11 +407,24 @@ func (s *Syncer) bulkSyncParallel(sr *SliceReader, endBlock uint32, processor Ba
 
 	timing := s.bulkSyncTiming
 
-	logger.Printf("sync", "bulkSyncParallel: startBlock=%d, endBlock=%d, workers=%d",
-		s.currentBlock, endBlock, workers)
+	var budget *byteBudget
+	var coster *sliceCoster
+	var globals map[uint32]uint64
+	if s.config.BulkMemoryBytes > 0 {
+		budget = newByteBudget(s.config.BulkMemoryBytes)
+		coster = newSliceCoster()
+		globals = sliceGlobals(sr.GetSliceInfos())
+	}
+	s.mu.Lock()
+	s.budget = budget
+	s.mu.Unlock()
+
+	logger.Printf("sync", "bulkSyncParallel: startBlock=%d, endBlock=%d, workers=%d, sliceBudget=%s",
+		s.currentBlock, endBlock, workers, formatBudget(s.config.BulkMemoryBytes))
 
 	const sliceSize = uint32(10000)
-	startSlice := (s.currentBlock - 1) / sliceSize
+	firstBlock := s.currentBlock
+	startSlice := (firstBlock - 1) / sliceSize
 	endSlice := (endBlock - 1) / sliceSize
 
 	if timing != nil {
@@ -404,8 +434,29 @@ func (s *Syncer) bulkSyncParallel(sr *SliceReader, endBlock uint32, processor Ba
 	workChan := make(chan *actionSliceWork, workers*2)
 	resultChan := make(chan *actionSliceWork, workers*2)
 
+	abort := make(chan struct{})
+	var abortOnce sync.Once
+	stopWorkers := func() { abortOnce.Do(func() { close(abort) }) }
+	aborted := func() bool {
+		select {
+		case <-abort:
+			return true
+		default:
+			return false
+		}
+	}
+	drained := false
+	defer func() {
+		stopWorkers()
+		if !drained {
+			go func() {
+				for range resultChan {
+				}
+			}()
+		}
+	}()
+
 	var wg sync.WaitGroup
-	exit := false
 
 	for range workers {
 		wg.Add(1)
@@ -420,40 +471,69 @@ func (s *Syncer) bulkSyncParallel(sr *SliceReader, endBlock uint32, processor Ba
 				if timing != nil {
 					timing.WorkerWaitNs.Add(time.Since(workerWaitStart).Nanoseconds())
 				}
-				if exit {
+				if aborted() {
 					resultChan <- work
 					continue
 				}
 				work.blocks, work.err = s.extractActionSlice(sr, work.sliceStart, work.sliceEnd, workers, timing)
+				if budget != nil && work.err == nil {
+					held := blocksHeldBytes(work.blocks)
+					coster.learn(work.globals, held)
+					if held < work.cost {
+						budget.release(work.cost - held)
+					} else {
+						budget.grow(held - work.cost)
+					}
+					work.cost = held
+				}
 				resultChan <- work
 			}
 		}()
 	}
 
 	go func() {
-		for sliceNum := startSlice; sliceNum <= endSlice && !exit; sliceNum++ {
+		defer func() {
+			close(workChan)
+			wg.Wait()
+			close(resultChan)
+		}()
+		var lastGlobals uint64
+		for sliceNum := startSlice; sliceNum <= endSlice && !aborted(); sliceNum++ {
 			sliceStart := sliceNum*sliceSize + 1
 			sliceEnd := sliceStart + sliceSize - 1
 
 			if sliceEnd > endBlock {
 				sliceEnd = endBlock
 			}
-			if sliceStart < s.currentBlock {
-				sliceStart = s.currentBlock
+			if sliceStart < firstBlock {
+				sliceStart = firstBlock
 			}
 			if sliceStart > endBlock {
 				break
 			}
 
-			workChan <- &actionSliceWork{
+			work := &actionSliceWork{
 				sliceNum:   sliceNum,
 				sliceStart: sliceStart,
 				sliceEnd:   sliceEnd,
 			}
+			if budget != nil {
+				if g, ok := globals[sliceNum]; ok {
+					lastGlobals = g
+				}
+				work.globals = lastGlobals
+				work.cost = coster.estimate(work.globals)
+				if !budget.acquire(work.cost, abort) {
+					return
+				}
+			}
+
+			select {
+			case workChan <- work:
+			case <-abort:
+				return
+			}
 		}
-		close(workChan)
-		wg.Wait()
-		close(resultChan)
 	}()
 
 	pending := make(map[uint32]*actionSliceWork)
@@ -465,10 +545,18 @@ func (s *Syncer) bulkSyncParallel(sr *SliceReader, endBlock uint32, processor Ba
 	blocksProcessed := 0
 	actionCount := 0
 
+	drain := func() {
+		stopWorkers()
+		for range resultChan {
+		}
+		drained = true
+	}
+
 	for {
 		resultWaitStart := time.Now()
 		work, ok := <-resultChan
 		if !ok {
+			drained = true
 			break
 		}
 		if timing != nil {
@@ -477,24 +565,16 @@ func (s *Syncer) bulkSyncParallel(sr *SliceReader, endBlock uint32, processor Ba
 
 		select {
 		case <-s.stopChan:
-			exit = true
-			for range resultChan {
-			}
+			drain()
 			return s.currentBlock - 1, nil
 		default:
-		}
-
-		if exit {
-			continue
 		}
 
 		if work.err != nil {
 			logger.Printf("error", "bulkSyncParallel: slice %d failed (blocks %d-%d): %v",
 				work.sliceNum, work.sliceStart, work.sliceEnd, work.err)
 			sliceErr = fmt.Errorf("slice %d (blocks %d-%d): %w", work.sliceNum, work.sliceStart, work.sliceEnd, work.err)
-			exit = true
-			for range resultChan {
-			}
+			drain()
 			break
 		}
 
@@ -519,7 +599,6 @@ func (s *Syncer) bulkSyncParallel(sr *SliceReader, endBlock uint32, processor Ba
 
 			processBatchStart := time.Now()
 			if err := processor.ProcessBatch(ready.blocks); err != nil {
-				exit = true
 				return s.currentBlock - 1, fmt.Errorf("processing batch at %d: %w", ready.sliceStart, err)
 			}
 			if timing != nil {
@@ -538,6 +617,10 @@ func (s *Syncer) bulkSyncParallel(sr *SliceReader, endBlock uint32, processor Ba
 
 			delete(pending, nextSlice)
 			nextSlice++
+			ready.blocks = nil
+			if budget != nil {
+				budget.release(ready.cost)
+			}
 
 			if timing != nil {
 				timing.PendingSlices.Store(int32(len(pending)))
@@ -547,7 +630,6 @@ func (s *Syncer) bulkSyncParallel(sr *SliceReader, endBlock uint32, processor Ba
 			if processor.ShouldCommit(blocksProcessed) {
 				commitStart := time.Now()
 				if err := processor.Commit(ready.sliceEnd, true); err != nil {
-					exit = true
 					return s.currentBlock - 1, fmt.Errorf("committing at %d: %w", ready.sliceEnd, err)
 				}
 				if timing != nil {
@@ -571,6 +653,13 @@ func (s *Syncer) bulkSyncParallel(sr *SliceReader, endBlock uint32, processor Ba
 	return s.currentBlock - 1, nil
 }
 
+func formatBudget(bytes int64) string {
+	if bytes <= 0 {
+		return "unbounded"
+	}
+	return fmt.Sprintf("%.1fGB", float64(bytes)/(1<<30))
+}
+
 // extractActionSlice reads a slice and filters actions.
 // This combines I/O (GetSliceBatch) and CPU work (FilterBlocksParallel) in one call,
 // allowing workers to parallelize both. If timing is non-nil, records split timing.
@@ -586,7 +675,8 @@ func (s *Syncer) extractActionSlice(sr *SliceReader, startBlock, endBlock uint32
 	}
 
 	extractStart := time.Now()
-	blocks, err := FilterBlocksParallel(batch, startBlock, endBlock, s.config.ActionFilter, filterWorkers, s.config.RetainActionData)
+	retain := s.config.RetainActionData && !s.config.BulkSkipActionData
+	blocks, err := FilterBlocksParallel(batch, startBlock, endBlock, s.config.ActionFilter, filterWorkers, retain)
 	if err != nil {
 		return nil, fmt.Errorf("filter blocks %d-%d: %w", startBlock, endBlock, err)
 	}
@@ -648,11 +738,22 @@ func (s *Syncer) logProgress(lastLogTime *time.Time, lastLogBlock *uint32, endBl
 		})
 	}
 
-	logger.Printf("sync", "Block: %10d / %10d (%.1f%%) | %s trc/s | %s bps | DB: %d MB",
-		currentBlock, endBlock, pctComplete, logger.FormatNumber(trcs), logger.FormatNumber(bps), dbSizeMB)
+	var slicesHeld string
+	if b := s.currentBudget(); b != nil {
+		slicesHeld = fmt.Sprintf(" | slices %d held %.1f GB (peak %.1f)", pendingSlices, float64(b.inUse())/(1<<30), float64(b.peak())/(1<<30))
+	}
+
+	logger.Printf("sync", "Block: %10d / %10d (%.1f%%) | %s trc/s | %s bps | DB: %d MB%s",
+		currentBlock, endBlock, pctComplete, logger.FormatNumber(trcs), logger.FormatNumber(bps), dbSizeMB, slicesHeld)
 
 	*lastLogTime = now
 	*lastLogBlock = currentBlock
+}
+
+func (s *Syncer) currentBudget() *byteBudget {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.budget
 }
 
 func (s *Syncer) logLiveProgress(lastLogTime *time.Time, lastLogBlock *uint32, actionCount, notifCount *int, lib uint32) {

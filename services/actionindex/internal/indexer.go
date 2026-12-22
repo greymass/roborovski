@@ -13,6 +13,7 @@ type ActionIndexer interface {
 	MaxSeq() uint64
 	SetBulkMode(bulkMode bool)
 	IsBulkMode() bool
+	BulkPending() int
 	SetTiming(timing *SyncTiming)
 	LoadActions(account uint64, contract, action string, limit int, descending bool, trace *querytrace.Tracer) ([]uint64, error)
 	LoadActionsFromCursor(account uint64, contract, action string, cursorSeq uint64, limit int, descending bool, trace *querytrace.Tracer) ([]uint64, error)
