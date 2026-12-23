@@ -108,6 +108,9 @@ func TestDefaultClientConfig(t *testing.T) {
 	if cfg.AckInterval != 1000 {
 		t.Errorf("AckInterval = %d, want 1000", cfg.AckInterval)
 	}
+	if cfg.PeriodicAckInterval != 1*time.Second {
+		t.Errorf("PeriodicAckInterval = %v, want 1s", cfg.PeriodicAckInterval)
+	}
 	if cfg.Debug {
 		t.Error("Debug should be false by default")
 	}

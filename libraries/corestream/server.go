@@ -13,6 +13,8 @@ import (
 	"github.com/greymass/roborovski/libraries/server"
 )
 
+var clientReadTimeout = 60 * time.Second
+
 type BlockProvider interface {
 	GetBlock(blockNum uint32) ([]byte, error)
 	GetBlockByGlob(glob uint64) (uint32, error)
@@ -249,7 +251,7 @@ func (s *Server) clientRecvLoop(client *streamClient) {
 	defer s.wg.Done()
 
 	for {
-		client.conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		client.conn.SetReadDeadline(time.Now().Add(clientReadTimeout))
 
 		msgType, payload, err := ReadMessage(client.conn)
 		if err != nil {
@@ -257,7 +259,7 @@ func (s *Server) clientRecvLoop(client *streamClient) {
 				if strings.Contains(err.Error(), "use of closed") {
 					client.setDisconnectReason("connection closed")
 				} else if strings.Contains(err.Error(), "timeout") || strings.Contains(err.Error(), "deadline") {
-					client.setDisconnectReason("read timeout (60s)")
+					client.setDisconnectReason(fmt.Sprintf("read timeout (%ds)", int(clientReadTimeout.Seconds())))
 				} else if strings.Contains(err.Error(), "EOF") {
 					client.setDisconnectReason("client closed connection")
 				} else {

@@ -18,18 +18,20 @@ var (
 )
 
 type ClientConfig struct {
-	ReconnectDelay    time.Duration
-	ReconnectMaxDelay time.Duration
-	AckInterval       uint32
-	Debug             bool
+	ReconnectDelay      time.Duration
+	ReconnectMaxDelay   time.Duration
+	PeriodicAckInterval time.Duration
+	AckInterval         uint32
+	Debug               bool
 }
 
 func DefaultClientConfig() ClientConfig {
 	return ClientConfig{
-		ReconnectDelay:    1 * time.Second,
-		ReconnectMaxDelay: 30 * time.Second,
-		AckInterval:       1000,
-		Debug:             false,
+		ReconnectDelay:      1 * time.Second,
+		ReconnectMaxDelay:   30 * time.Second,
+		PeriodicAckInterval: 1 * time.Second,
+		AckInterval:         1000,
+		Debug:               false,
 	}
 }
 
@@ -39,9 +41,13 @@ type Client struct {
 
 	conn         net.Conn
 	connMu       sync.Mutex
+	writeMu      sync.Mutex
 	connected    atomic.Bool
 	currentBlock uint32
+
+	lastConsumed uint32
 	lastAcked    uint32
+	ackMu        sync.Mutex
 
 	lib  atomic.Uint32
 	head atomic.Uint32
@@ -79,14 +85,16 @@ func (c *Client) Connect(startBlock uint32) error {
 	}
 
 	c.currentBlock = startBlock
+	c.lastConsumed = startBlock - 1
 	c.lastAcked = startBlock - 1
 
 	if err := c.dial(); err != nil {
 		return err
 	}
 
-	c.wg.Add(1)
+	c.wg.Add(2)
 	go c.recvLoop()
+	go c.ackLoop()
 
 	return nil
 }
@@ -336,11 +344,7 @@ func (c *Client) NextBlock() (uint32, []byte, error) {
 	case <-c.closeChan:
 		return 0, nil, ErrAlreadyClosed
 	case msg := <-c.recvChan:
-		if c.config.AckInterval > 0 && msg.BlockNum-c.lastAcked >= c.config.AckInterval {
-			c.sendAck(msg.BlockNum)
-			c.lastAcked = msg.BlockNum
-		}
-
+		c.consumed(msg.BlockNum)
 		return msg.BlockNum, msg.Data, nil
 	}
 }
@@ -350,15 +354,57 @@ func (c *Client) NextBlockWithTimeout(timeout time.Duration) (uint32, []byte, er
 	case <-c.closeChan:
 		return 0, nil, ErrAlreadyClosed
 	case msg := <-c.recvChan:
-		if c.config.AckInterval > 0 && msg.BlockNum-c.lastAcked >= c.config.AckInterval {
-			c.sendAck(msg.BlockNum)
-			c.lastAcked = msg.BlockNum
-		}
-
+		c.consumed(msg.BlockNum)
 		return msg.BlockNum, msg.Data, nil
 	case <-time.After(timeout):
 		return 0, nil, nil
 	}
+}
+
+func (c *Client) consumed(blockNum uint32) {
+	c.ackMu.Lock()
+	c.lastConsumed = blockNum
+	shouldAck := c.config.AckInterval > 0 && blockNum-c.lastAcked >= c.config.AckInterval
+	if shouldAck {
+		c.lastAcked = blockNum
+	}
+	c.ackMu.Unlock()
+
+	if shouldAck {
+		c.sendAck(blockNum)
+	}
+}
+
+func (c *Client) ackLoop() {
+	defer c.wg.Done()
+
+	interval := c.config.PeriodicAckInterval
+	if interval <= 0 {
+		interval = 1 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-c.closeChan:
+			return
+		case <-ticker.C:
+			if c.connected.Load() {
+				c.sendCurrentAck()
+			}
+		}
+	}
+}
+
+// sendCurrentAck repeats an unchanged ack too, since the server drops a client that sends nothing.
+func (c *Client) sendCurrentAck() {
+	c.ackMu.Lock()
+	blockNum := c.lastConsumed
+	c.lastAcked = blockNum
+	c.ackMu.Unlock()
+
+	c.sendAck(blockNum)
 }
 
 func (c *Client) sendAck(blockNum uint32) {
@@ -371,7 +417,13 @@ func (c *Client) sendAck(blockNum uint32) {
 	}
 
 	ack := &AckMessage{BlockNum: blockNum}
-	WriteMessage(conn, MsgTypeAck, EncodeAckMessage(ack))
+	c.writeMessage(conn, MsgTypeAck, EncodeAckMessage(ack))
+}
+
+func (c *Client) writeMessage(conn net.Conn, msgType uint8, payload []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return WriteMessage(conn, msgType, payload)
 }
 
 func (c *Client) GetLIB() uint32 {
@@ -422,7 +474,7 @@ func (c *Client) QueryState(timeout time.Duration) (head, lib uint32, err error)
 	}
 
 	req := &QueryStateMessage{RequestID: queryID}
-	if err := WriteMessage(conn, MsgTypeQueryState, EncodeQueryStateMessage(req)); err != nil {
+	if err := c.writeMessage(conn, MsgTypeQueryState, EncodeQueryStateMessage(req)); err != nil {
 		return 0, 0, err
 	}
 
@@ -455,7 +507,7 @@ func (c *Client) QueryBlock(blockNum uint32, timeout time.Duration) (*QueryBlock
 	}
 
 	req := &QueryBlockMessage{RequestID: queryID, BlockNum: blockNum}
-	if err := WriteMessage(conn, MsgTypeQueryBlock, EncodeQueryBlockMessage(req)); err != nil {
+	if err := c.writeMessage(conn, MsgTypeQueryBlock, EncodeQueryBlockMessage(req)); err != nil {
 		return nil, err
 	}
 
@@ -496,7 +548,7 @@ func (c *Client) QueryBlockBatch(startBlock, endBlock uint32, timeout time.Durat
 		StartBlock: startBlock,
 		EndBlock:   endBlock,
 	}
-	if err := WriteMessage(conn, MsgTypeQueryBlockBatch, EncodeQueryBlockBatchMessage(req)); err != nil {
+	if err := c.writeMessage(conn, MsgTypeQueryBlockBatch, EncodeQueryBlockBatchMessage(req)); err != nil {
 		return nil, err
 	}
 
@@ -536,7 +588,7 @@ func (c *Client) QueryGlobs(globalSeqs []uint64, timeout time.Duration) (*QueryG
 	}
 
 	req := &QueryGlobsMessage{RequestID: queryID, GlobalSeqs: globalSeqs}
-	if err := WriteMessage(conn, MsgTypeQueryGlobs, EncodeQueryGlobsMessage(req)); err != nil {
+	if err := c.writeMessage(conn, MsgTypeQueryGlobs, EncodeQueryGlobsMessage(req)); err != nil {
 		return nil, err
 	}
 

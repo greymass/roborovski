@@ -71,3 +71,33 @@ func checkFrame(msgType uint8, payload []byte, nextBlock *uint32, nextAnswer *ui
 	}
 	return nil
 }
+
+func TestServerKeepsIdleDefaultClientPastReadTimeout(t *testing.T) {
+	saved := clientReadTimeout
+	clientReadTimeout = 1500 * time.Millisecond
+	t.Cleanup(func() { clientReadTimeout = saved })
+
+	provider := newMockBlockProvider(1, 100)
+	server := NewServer(provider, ServerConfig{MaxClients: 2, HeartbeatInterval: 200 * time.Millisecond})
+	sockPath := getTestSocketPath(t)
+	if err := server.Listen(sockPath); err != nil {
+		t.Fatal(err)
+	}
+	server.SetLiveMode(true)
+	defer server.Close()
+
+	client := NewClient(sockPath, DefaultClientConfig())
+	if err := client.Connect(100); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if blockNum, _, err := client.NextBlockWithTimeout(2 * time.Second); err != nil || blockNum != 100 {
+		t.Fatalf("first block %d, err %v", blockNum, err)
+	}
+
+	time.Sleep(3 * clientReadTimeout)
+	stats := server.GetStats()
+	if stats.ClientCount != 1 || stats.Clients[0].ID != 1 {
+		t.Fatalf("clients %+v, want the first connection still open", stats.Clients)
+	}
+}
