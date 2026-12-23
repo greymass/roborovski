@@ -24,7 +24,7 @@ help: ## Show this help message
 	@echo "  $(SERVICES)" | fold -s -w 70 | sed 's/^/  /'
 	@echo ""
 	@echo "Release:"
-	@grep -E '^(tag-list|tag|tag-push|release|release-build):.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-25s %s\n", $$1, $$2}'
+	@grep -E '^(set-version|tag-list|tag|tag-push|release|release-build):.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-25s %s\n", $$1, $$2}'
 	@echo ""
 	@echo "Other:"
 	@grep -E '^(uninstall|list):.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-25s %s\n", $$1, $$2}'
@@ -235,6 +235,19 @@ install/txindex:
 # Release Targets
 # =============================================================================
 
+.PHONY: set-version
+set-version: ## Require sibling modules at VERSION in every go.mod (requires VERSION=vX.Y.Z)
+	@if ! echo "$(VERSION)" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+'; then \
+		echo "Error: VERSION must be in format vX.Y.Z. Usage: make set-version VERSION=v1.0.0"; \
+		exit 1; \
+	fi
+	@for mod in $(MODULES); do \
+		for dep in $$(sed -nE 's#^[[:space:]]*(require[[:space:]]+)?(github\.com/greymass/roborovski/[^[:space:]]+)[[:space:]]+v[^[:space:]]+.*#\2#p' $$mod/go.mod); do \
+			(cd $$mod && go mod edit -require=$$dep@$(VERSION)) || exit 1; \
+		done; \
+	done
+	@echo "✅ Sibling modules required at $(VERSION)"
+
 .PHONY: tag-list
 tag-list: ## List all tags that would be created for VERSION
 	@if [ "$(VERSION)" = "dev" ] || [ -z "$(VERSION)" ]; then \
@@ -321,12 +334,34 @@ release-build: clean ## Build static linux/amd64 binaries for release (requires 
 	@echo "✅ Release binaries built to ./$(BINDIR)/"
 
 .PHONY: release
-release: verify ## Full release: verify + tag + push (requires VERSION=vX.Y.Z)
+release: ## Full release: verify + set-version + commit + tag + push master + push tags (requires VERSION=vX.Y.Z)
 	@if [ "$(VERSION)" = "dev" ] || [ -z "$(VERSION)" ]; then \
 		echo "Error: VERSION is required. Usage: make release VERSION=v1.0.0-beta1"; \
 		exit 1; \
 	fi
+	@if ! echo "$(VERSION)" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+'; then \
+		echo "Error: VERSION must be in format vX.Y.Z (e.g., v1.0.0-beta1)"; \
+		exit 1; \
+	fi
+	@if [ "$$(git rev-parse --abbrev-ref HEAD)" != master ]; then \
+		echo "Error: releases are cut from master, not $$(git rev-parse --abbrev-ref HEAD)."; \
+		exit 1; \
+	fi
+	@if [ -n "$$(git status --porcelain)" ]; then \
+		echo "Error: Working directory is not clean. Commit or stash changes first."; \
+		exit 1; \
+	fi
+	@$(MAKE) verify --no-print-directory
+	@$(MAKE) set-version VERSION=$(VERSION) --no-print-directory
+	@git add -- ':(glob)**/go.mod' ':(glob)**/go.sum'
+	@if git diff --cached --quiet; then \
+		echo "Sibling modules already required at $(VERSION), no commit needed"; \
+	else \
+		git commit -q -m "Require sibling modules at $(VERSION)" && echo "✅ Committed sibling versions for $(VERSION)"; \
+	fi
 	@$(MAKE) tag VERSION=$(VERSION) --no-print-directory
-	@$(MAKE) tag-push --no-print-directory
+	@echo "Pushing master to origin..."
+	@git push origin master
+	@$(MAKE) tag-push VERSION=$(VERSION) --no-print-directory
 	@echo ""
 	@echo "✅ Release $(VERSION) complete"
