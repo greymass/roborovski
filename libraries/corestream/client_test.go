@@ -2,6 +2,7 @@ package corestream
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -1225,5 +1226,81 @@ func TestQueryGlobs_AfterClose(t *testing.T) {
 	_, err := client.QueryGlobs([]uint64{100, 200}, time.Second)
 	if err == nil {
 		t.Error("expected error after close")
+	}
+}
+
+func serveQueryErrors(t *testing.T, message string) string {
+	t.Helper()
+	sockPath := getTestSocketPath(t)
+	listener, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		if _, _, err := ReadMessage(conn); err != nil {
+			return
+		}
+		WriteMessage(conn, MsgTypeHeartbeat, EncodeHeartbeatMessage(&HeartbeatMessage{LIB: 100, HEAD: 110}))
+		for {
+			msgType, payload, err := ReadMessage(conn)
+			if err != nil {
+				return
+			}
+			if msgType == MsgTypeAck || len(payload) < 8 {
+				continue
+			}
+			requestID := binary.LittleEndian.Uint64(payload[0:8])
+			WriteMessage(conn, MsgTypeQueryError, EncodeQueryErrorMessage(&QueryErrorMessage{
+				RequestID: requestID,
+				Code:      ErrorCodeBlockNotFound,
+				Message:   message,
+			}))
+		}
+	}()
+	return sockPath
+}
+
+func TestClientQueriesReturnServerError(t *testing.T) {
+	queries := map[string]func(c *Client, timeout time.Duration) error{
+		"QueryState": func(c *Client, timeout time.Duration) error {
+			_, _, err := c.QueryState(timeout)
+			return err
+		},
+		"QueryBlock": func(c *Client, timeout time.Duration) error {
+			_, err := c.QueryBlock(7, timeout)
+			return err
+		},
+		"QueryBlockBatch": func(c *Client, timeout time.Duration) error {
+			_, err := c.QueryBlockBatch(7, 9, timeout)
+			return err
+		},
+		"QueryGlobs": func(c *Client, timeout time.Duration) error {
+			_, err := c.QueryGlobs([]uint64{7}, timeout)
+			return err
+		},
+	}
+	for name, query := range queries {
+		t.Run(name, func(t *testing.T) {
+			client := NewClient(serveQueryErrors(t, "block 7 not found"), DefaultClientConfig())
+			if err := client.Connect(1); err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+
+			start := time.Now()
+			err := query(client, 5*time.Second)
+			if err == nil || err.Error() != "block 7 not found" {
+				t.Fatalf("err = %v, want the server's error", err)
+			}
+			if elapsed := time.Since(start); elapsed > time.Second {
+				t.Fatalf("returned after %v, want the server's error at once", elapsed)
+			}
+		})
 	}
 }

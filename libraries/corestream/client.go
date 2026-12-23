@@ -59,6 +59,7 @@ type Client struct {
 
 	queryID        atomic.Uint64
 	pendingQueries sync.Map
+	queryErrors    sync.Map
 	pendingBatches sync.Map
 }
 
@@ -329,11 +330,11 @@ func (c *Client) recvLoop() {
 			}
 			if errMsg.RequestID == 0 {
 				logger.Warning("Stream error: %s", errMsg.Message)
-			} else {
-				if collector, ok := c.pendingBatches.Load(errMsg.RequestID); ok {
-					bc := collector.(*batchCollector)
-					bc.doneChan <- errors.New(errMsg.Message)
-				}
+			} else if ch, ok := c.queryErrors.Load(errMsg.RequestID); ok {
+				ch.(chan error) <- errors.New(errMsg.Message)
+			} else if collector, ok := c.pendingBatches.Load(errMsg.RequestID); ok {
+				bc := collector.(*batchCollector)
+				bc.doneChan <- errors.New(errMsg.Message)
 			}
 		}
 	}
@@ -455,6 +456,12 @@ func (c *Client) Close() error {
 	return nil
 }
 
+func (c *Client) watchQueryError(queryID uint64) chan error {
+	errChan := make(chan error, 1)
+	c.queryErrors.Store(queryID, errChan)
+	return errChan
+}
+
 func (c *Client) QueryState(timeout time.Duration) (head, lib uint32, err error) {
 	if !c.connected.Load() {
 		return 0, 0, ErrNotConnected
@@ -464,6 +471,8 @@ func (c *Client) QueryState(timeout time.Duration) (head, lib uint32, err error)
 	respChan := make(chan *QueryStateResponseMessage, 1)
 	c.pendingQueries.Store(queryID, respChan)
 	defer c.pendingQueries.Delete(queryID)
+	errChan := c.watchQueryError(queryID)
+	defer c.queryErrors.Delete(queryID)
 
 	c.connMu.Lock()
 	conn := c.conn
@@ -481,6 +490,8 @@ func (c *Client) QueryState(timeout time.Duration) (head, lib uint32, err error)
 	select {
 	case resp := <-respChan:
 		return resp.HEAD, resp.LIB, nil
+	case err := <-errChan:
+		return 0, 0, err
 	case <-time.After(timeout):
 		return 0, 0, errors.New("query timeout")
 	case <-c.closeChan:
@@ -497,6 +508,8 @@ func (c *Client) QueryBlock(blockNum uint32, timeout time.Duration) (*QueryBlock
 	respChan := make(chan *QueryBlockResponseMessage, 1)
 	c.pendingQueries.Store(queryID, respChan)
 	defer c.pendingQueries.Delete(queryID)
+	errChan := c.watchQueryError(queryID)
+	defer c.queryErrors.Delete(queryID)
 
 	c.connMu.Lock()
 	conn := c.conn
@@ -514,6 +527,8 @@ func (c *Client) QueryBlock(blockNum uint32, timeout time.Duration) (*QueryBlock
 	select {
 	case resp := <-respChan:
 		return resp, nil
+	case err := <-errChan:
+		return nil, err
 	case <-time.After(timeout):
 		return nil, errors.New("query timeout")
 	case <-c.closeChan:
@@ -578,6 +593,8 @@ func (c *Client) QueryGlobs(globalSeqs []uint64, timeout time.Duration) (*QueryG
 	respChan := make(chan *QueryGlobsResponseMessage, 1)
 	c.pendingQueries.Store(queryID, respChan)
 	defer c.pendingQueries.Delete(queryID)
+	errChan := c.watchQueryError(queryID)
+	defer c.queryErrors.Delete(queryID)
 
 	c.connMu.Lock()
 	conn := c.conn
@@ -595,6 +612,8 @@ func (c *Client) QueryGlobs(globalSeqs []uint64, timeout time.Duration) (*QueryG
 	select {
 	case resp := <-respChan:
 		return resp, nil
+	case err := <-errChan:
+		return nil, err
 	case <-time.After(timeout):
 		return nil, errors.New("query timeout")
 	case <-c.closeChan:
