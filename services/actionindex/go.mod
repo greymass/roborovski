@@ -42,7 +42,7 @@ require (
 	github.com/greymass/go-eosio v0.2.8 // indirect
 	github.com/greymass/roborovski/libraries/compression v0.0.0 // indirect
 	github.com/greymass/roborovski/libraries/corestream v0.0.0 // indirect
-	github.com/greymass/roborovski/libraries/enforce v0.0.0-00010101000000-000000000000 // indirect
+	github.com/greymass/roborovski/libraries/enforce v0.0.0 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/klauspost/compress v1.18.1 // indirect
 	github.com/kr/pretty v0.3.1 // indirect

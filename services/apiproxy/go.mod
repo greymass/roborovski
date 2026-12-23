@@ -16,8 +16,8 @@ require (
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/google/pprof v0.0.0-20251213031049-b05bdaca462f // indirect
-	github.com/greymass/roborovski/libraries/encoding v0.0.0-00010101000000-000000000000 // indirect
-	github.com/greymass/roborovski/libraries/enforce v0.0.0-00010101000000-000000000000 // indirect
+	github.com/greymass/roborovski/libraries/encoding v0.0.0 // indirect
+	github.com/greymass/roborovski/libraries/enforce v0.0.0 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/klauspost/compress v1.18.1 // indirect
 	github.com/kylelemons/godebug v1.1.0 // indirect

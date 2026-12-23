@@ -20,10 +20,10 @@ require (
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/buger/jsonparser v1.1.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/greymass/roborovski/libraries/compression v0.0.0-00010101000000-000000000000 // indirect
+	github.com/greymass/roborovski/libraries/compression v0.0.0 // indirect
 	github.com/greymass/roborovski/libraries/corestream v0.0.0 // indirect
 	github.com/greymass/roborovski/libraries/encoding v0.0.0 // indirect
-	github.com/greymass/roborovski/libraries/enforce v0.0.0-00010101000000-000000000000 // indirect
+	github.com/greymass/roborovski/libraries/enforce v0.0.0 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/klauspost/compress v1.18.1 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
