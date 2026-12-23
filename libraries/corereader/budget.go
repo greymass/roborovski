@@ -1,6 +1,7 @@
 package corereader
 
 import (
+	"slices"
 	"sync"
 	"unsafe"
 )
@@ -114,4 +115,33 @@ func blocksHeldBytes(blocks []Block) int64 {
 		}
 	}
 	return held
+}
+
+// SliceCost is what bulk sync reserves for one slice before reading it, at the coster's seed rate.
+type SliceCost struct {
+	Slice   SliceInfo
+	Actions uint64
+	Bytes   int64
+}
+
+// LargestSliceCost returns the largest reservation bulk sync makes for a slice from startBlock on.
+func LargestSliceCost(infos []SliceInfo, startBlock uint32) SliceCost {
+	ordered := slices.Clone(infos)
+	slices.SortFunc(ordered, func(a, b SliceInfo) int { return int(a.SliceNum) - int(b.SliceNum) })
+	globals := sliceGlobals(ordered)
+	coster := newSliceCoster()
+	var largest SliceCost
+	var lastGlobals uint64
+	for _, info := range ordered {
+		if g, ok := globals[info.SliceNum]; ok {
+			lastGlobals = g
+		}
+		if max(info.MaxBlock, info.EndBlock) < startBlock {
+			continue
+		}
+		if cost := coster.estimate(lastGlobals); cost > largest.Bytes {
+			largest = SliceCost{Slice: info, Actions: lastGlobals, Bytes: cost}
+		}
+	}
+	return largest
 }

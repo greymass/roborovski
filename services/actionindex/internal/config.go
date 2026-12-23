@@ -32,9 +32,9 @@ type Config struct {
 	Compactors            int   `default:"4" min:"1" help:"Number of concurrent Pebble compaction threads"`
 	PebbleCacheSizeMB     int64 `name:"pebble-cache-size-mb" default:"2048" min:"64" max:"8796093022207" help:"Pebble block cache size in MB for index reads"`
 	GOGC                  int   `name:"gogc" default:"20" min:"0" help:"Go GC target percentage. Lower = more frequent GC, more CPU for less memory usage. 0 leaves Go's own setting (the GOGC environment variable, or 100)."`
-	SyncMemoryGB          int   `name:"sync-memory-gb" default:"32" min:"1" max:"1717986" help:"RAM budget for bulk sync in GB: half for parsed slices waiting to be indexed, a quarter for the commit buffer, a quarter for Pebble memtables. The block index, Pebble cache and block cache come on top."`
+	MemoryLimitGB         int   `name:"memory-limit-gb" default:"0" min:"0" max:"8589934591" help:"RAM actionindex may use in GiB, set as Go's memory limit and divided among memtables, caches, the block index and bulk sync. 0 takes GOMEMLIMIT, then 0.9 of the cgroup's memory.max."`
 	MemTableSizeMB        int   `name:"memtable-size-mb" default:"0" min:"0" max:"2048" help:"Pebble memtable size in MB, 0 or 64 to 2048; 0 uses 256. Smaller = smoother flushes."`
-	MemTableStopThreshold int   `name:"memtable-stop-threshold" default:"0" min:"0" help:"Max memtables before write stall, 0 or at least 4. 0 = auto (a quarter of sync-memory-gb / memtable-size, at least 4)."`
+	MemTableStopThreshold int   `name:"memtable-stop-threshold" default:"0" min:"0" help:"Max memtables before write stall, 0 or at least 4. 0 = auto (an eighth of the memory total / memtable-size, at least 4)."`
 	Workers               int   `default:"16" min:"1" help:"CPU thread cap (GOMAXPROCS) and number of parallel sync workers"`
 
 	// Data processing

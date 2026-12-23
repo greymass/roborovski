@@ -7,13 +7,6 @@ import (
 	"github.com/cockroachdb/pebble/v2"
 )
 
-func TestBulkMemorySharesSplitTheBudget(t *testing.T) {
-	sliceBytes, commitEntries, memtableMB := BulkMemoryShares(8)
-	if sliceBytes != 4<<30 || commitEntries != (2<<30)/bulkEntryBytes || memtableMB != 2048 {
-		t.Fatalf("shares of 8 GB: slices %d, commit entries %d, memtables %d MB", sliceBytes, commitEntries, memtableMB)
-	}
-}
-
 func TestShouldCommitOnBufferedEntries(t *testing.T) {
 	tmpDir := t.TempDir()
 	db, err := pebble.Open(filepath.Join(tmpDir, "db"), &pebble.Options{})

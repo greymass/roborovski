@@ -204,3 +204,27 @@ func TestSliceGlobalsSkipsUnknownRanges(t *testing.T) {
 		t.Fatalf("globals %v, want only slice 1 with 100", globals)
 	}
 }
+
+func TestLargestSliceCostCountsOnlySlicesStillToSync(t *testing.T) {
+	infos := []SliceInfo{
+		{SliceNum: 2, StartBlock: 20001, MaxBlock: 30000, EndBlock: 30000, GlobMin: 501, GlobMax: 600},
+		{SliceNum: 0, StartBlock: 1, MaxBlock: 10000, EndBlock: 10000, GlobMin: 1, GlobMax: 400},
+		{SliceNum: 1, StartBlock: 10001, MaxBlock: 20000, EndBlock: 20000, GlobMin: 401, GlobMax: 500},
+		{SliceNum: 3, StartBlock: 30001, MaxBlock: 40000, EndBlock: 35000},
+	}
+	got := LargestSliceCost(infos, 2)
+	if got.Slice.SliceNum != 0 || got.Actions != 400 || got.Bytes != int64(400*seedBytesPerGlobal*sliceExtractFactor) {
+		t.Fatalf("from block 2: %+v", got)
+	}
+	got = LargestSliceCost(infos, 15000)
+	if got.Slice.SliceNum != 1 || got.Actions != 100 {
+		t.Fatalf("from block 15000: %+v", got)
+	}
+	got = LargestSliceCost(infos, 32000)
+	if got.Slice.SliceNum != 3 || got.Actions != 100 {
+		t.Fatalf("open slice without globals is costed as the one before it: %+v", got)
+	}
+	if got := LargestSliceCost(infos, 50000); got.Bytes != 0 {
+		t.Fatalf("past the last slice: %+v", got)
+	}
+}

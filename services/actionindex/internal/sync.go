@@ -15,22 +15,6 @@ import (
 
 const bulkEntryBytes = 128
 
-// BulkMemoryShares splits sync-memory-gb: half for parsed slices, a quarter each for the commit buffer and Pebble memtables.
-func BulkMemoryShares(syncMemoryGB int) (sliceBytes int64, commitEntries int, memtableMB int) {
-	total := int64(syncMemoryGB) << 30
-	return total / 2, int(total / 4 / bulkEntryBytes), syncMemoryGB * 1024 / 4
-}
-
-// calculateBulkCommitInterval computes the optimal commit interval based on memory budget.
-// More memory = can hold more blocks in memory before flushing to disk = less GC pressure.
-func calculateBulkCommitInterval(syncMemoryGB int) uint32 {
-	blocks := uint32(syncMemoryGB * 2500) // ~2500 blocks per GB
-	if blocks < 10000 {
-		blocks = 10000
-	}
-	return blocks
-}
-
 type Syncer struct {
 	indexes            ActionIndexer
 	store              *Store
@@ -42,6 +26,7 @@ type Syncer struct {
 	timing             *SyncTiming
 	bulkCommitInterval uint32
 	bulkCommitEntries  int
+	bulkSliceBytes     int64
 
 	librarySyncer *corereader.Syncer
 	running       atomic.Bool
@@ -49,7 +34,7 @@ type Syncer struct {
 	done          chan struct{}
 }
 
-func NewSyncer(indexes ActionIndexer, store *Store, reader corereader.Reader, config *Config, timing *SyncTiming, broadcaster *ActionBroadcaster) *Syncer {
+func NewSyncer(indexes ActionIndexer, store *Store, reader corereader.Reader, config *Config, memory MemoryDivision, timing *SyncTiming, broadcaster *ActionBroadcaster) *Syncer {
 	actionFilter := corereader.NewActionFilter(config.IgnoredActions)
 	if !actionFilter.IsEmpty() {
 		logger.Printf("startup", "Action exclusion filter: %s", actionFilter.Summary())
@@ -71,9 +56,6 @@ func NewSyncer(indexes ActionIndexer, store *Store, reader corereader.Reader, co
 		}
 	}
 
-	bulkCommitInterval := calculateBulkCommitInterval(config.SyncMemoryGB)
-	_, bulkCommitEntries, _ := BulkMemoryShares(config.SyncMemoryGB)
-
 	return &Syncer{
 		indexes:            indexes,
 		store:              store,
@@ -83,8 +65,9 @@ func NewSyncer(indexes ActionIndexer, store *Store, reader corereader.Reader, co
 		includeFilter:      includeFilter,
 		broadcaster:        broadcaster,
 		timing:             timing,
-		bulkCommitInterval: bulkCommitInterval,
-		bulkCommitEntries:  bulkCommitEntries,
+		bulkCommitInterval: memory.CommitBlocks(),
+		bulkCommitEntries:  memory.CommitEntries(),
+		bulkSliceBytes:     memory.Slices,
 		stop:               make(chan struct{}),
 		done:               make(chan struct{}),
 	}
@@ -173,7 +156,6 @@ func (s *Syncer) syncLoop() {
 		}
 	}
 
-	sliceBytes, _, _ := BulkMemoryShares(s.config.SyncMemoryGB)
 	cfg := corereader.SyncConfig{
 		Workers:            workerCount,
 		BulkThreshold:      1000,
@@ -182,7 +164,7 @@ func (s *Syncer) syncLoop() {
 		Debug:              s.config.Debug,
 		RetainActionData:   s.broadcaster != nil,
 		BulkSkipActionData: true,
-		BulkMemoryBytes:    sliceBytes,
+		BulkMemoryBytes:    s.bulkSliceBytes,
 	}
 
 	s.librarySyncer = corereader.NewSyncer(s.reader, cfg)

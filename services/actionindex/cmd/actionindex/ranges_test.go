@@ -18,12 +18,12 @@ func TestConfigRefusesOutOfRangeValues(t *testing.T) {
 		{"--compactors=0", "invalid value for compactors: 0"},
 		{"--pebble-cache-size-mb=63", "invalid value for pebble-cache-size-mb: 63 (must be from 64 to 8796093022207)"},
 		{"--gogc=-1", "invalid value for gogc: -1"},
-		{"--sync-memory-gb=0", "invalid value for sync-memory-gb: 0"},
+		{"--memory-limit-gb=-1", "invalid value for memory-limit-gb: -1"},
 		{"--memtable-size-mb=32", "invalid value for memtable-size-mb: 32 (must be 0 or from 64 to 2048)"},
 		{"--memtable-size-mb=4096", "invalid value for memtable-size-mb: 4096 (must be from 0 to 2048)"},
 		{"--memtable-stop-threshold=3", "invalid value for memtable-stop-threshold: 3 (must be 0 or at least 4)"},
 		{"--index-storage=", "missing required config: index-storage"},
-		{"--sync-memory-gb=1717987", "invalid value for sync-memory-gb: 1717987"},
+		{"--memory-limit-gb=8589934592", "invalid value for memory-limit-gb: 8589934592"},
 		{"--block-cache-size-mb=8796093022208", "invalid value for block-cache-size-mb: 8796093022208"},
 		{"--profile-interval=9223372037", "invalid value for profile-interval: 9223372037"},
 		{"--profile-interval=0", "invalid value for profile-interval: 0"},
@@ -42,7 +42,7 @@ func TestConfigAcceptsDocumentedZeros(t *testing.T) {
 	t.Chdir(t.TempDir())
 	_, err := loadConfig([]string{
 		"--history-source=/tmp/x", "--stream-heartbeat=59", "--stream-max-catchups=0", "--block-cache-size-mb=0",
-		"--lru-cache-slices=0", "--gogc=0", "--memtable-size-mb=0", "--memtable-stop-threshold=0", "--log-interval=0",
+		"--lru-cache-slices=0", "--gogc=0", "--memtable-size-mb=0", "--memtable-stop-threshold=0", "--log-interval=0", "--memory-limit-gb=0",
 	})
 	if err != nil {
 		t.Fatal(err)

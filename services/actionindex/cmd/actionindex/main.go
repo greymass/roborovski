@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"github.com/greymass/roborovski/libraries/server"
 	"github.com/greymass/roborovski/services/actionindex/internal"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
@@ -87,6 +89,14 @@ func main() {
 		return
 	}
 
+	memoryTotal, err := internal.ResolveMemoryTotal(cfg.MemoryLimitGB)
+	if err != nil && !cfg.Compact {
+		logger.Fatal("%v", err)
+	}
+	if memoryTotal.Bytes > 0 {
+		debug.SetMemoryLimit(memoryTotal.Bytes)
+	}
+
 	if err := internal.InitOpenAPI(Version); err != nil {
 		logger.Fatal("Failed to load OpenAPI spec: %v", err)
 	}
@@ -117,20 +127,9 @@ func main() {
 		memTableSizeMB = 2048
 	}
 
-	memTableStopThreshold := cfg.MemTableStopThreshold
-	if memTableStopThreshold <= 0 {
-		_, _, memtableShareMB := internal.BulkMemoryShares(cfg.SyncMemoryGB)
-		memTableStopThreshold = memtableShareMB / memTableSizeMB
-	}
-	if memTableStopThreshold < 4 {
-		memTableStopThreshold = 4
-	}
+	memtables := internal.PlanMemtables(memoryTotal.Bytes, memTableSizeMB, cfg.MemTableStopThreshold)
+	memTableStopThreshold := memtables.StopThreshold
 	totalMemTableBuffer := memTableSizeMB * memTableStopThreshold
-
-	bulkCommitBlocks := uint32(cfg.SyncMemoryGB * 2500)
-	if bulkCommitBlocks < 10000 {
-		bulkCommitBlocks = 10000
-	}
 
 	logger.Printf("startup", "Indexing:")
 	logger.Printf("startup", "  workers: %d", cfg.Workers)
@@ -140,12 +139,9 @@ func main() {
 	logger.Printf("startup", "  lru-cache-slices: %d", cfg.LRUCacheSlices)
 	logger.Printf("startup", "  gogc: %d", cfg.GOGC)
 	logger.Printf("startup", "  read-only: %v", cfg.ReadOnly)
-	logger.Printf("startup", "  sync-memory-gb: %d", cfg.SyncMemoryGB)
+	logger.Printf("startup", "  memory-limit: %.1f GiB (%s)", float64(memoryTotal.Bytes)/(1<<30), memoryTotal.Source)
 	logger.Printf("startup", "  memtable-size: %d MB (calculated)", memTableSizeMB)
 	logger.Printf("startup", "  memtable-threshold: %d (calculated, total buffer: %d MB)", memTableStopThreshold, totalMemTableBuffer)
-	logger.Printf("startup", "  bulk-commit-interval: %d blocks (calculated)", bulkCommitBlocks)
-	sliceBytes, commitEntries, _ := internal.BulkMemoryShares(cfg.SyncMemoryGB)
-	logger.Printf("startup", "  bulk-slice-budget: %.1f GB, bulk-commit-entries: %d (calculated)", float64(sliceBytes)/(1<<30), commitEntries)
 	if len(cfg.IgnoredActions) > 0 {
 		logger.Printf("startup", "  ignored-actions: %v", cfg.IgnoredActions)
 	}
@@ -321,6 +317,26 @@ func main() {
 		logger.Printf("startup", "Database state: LIB=%d HEAD=%d", libNum, headNum)
 	}
 
+	memory := internal.DivideMemory(memoryTotal, memtables, internal.FixedMemory{
+		LiveHeap:    internal.MeasureLiveHeap(),
+		PebbleCache: cfg.PebbleCacheSizeMB << 20,
+		BlockCache:  cfg.BlockCacheSizeMB << 20,
+	})
+	if !cfg.ReadOnly {
+		var largest corereader.SliceCost
+		if unwrapper, ok := syncReader.(interface {
+			GetBaseReader() corereader.BaseReader
+		}); ok {
+			if sr, ok := unwrapper.GetBaseReader().(*corereader.SliceReader); ok {
+				largest = corereader.LargestSliceCost(sr.GetSliceInfos(), startBlock)
+			}
+		}
+		if err := memory.CheckSliceFloor(largest, memTableSizeMB, cfg.MemTableStopThreshold); err != nil {
+			logger.Fatal("%v", err)
+		}
+	}
+	logger.Printf("startup", "memory: %s", memory)
+
 	acceptHTTP.Store(true)
 
 	rpcMux := http.NewServeMux()
@@ -339,6 +355,10 @@ func main() {
 	}
 
 	if cfg.MetricsListen != "none" && cfg.MetricsListen != "" {
+		prometheus.Unregister(collectors.NewGoCollector())
+		prometheus.MustRegister(collectors.NewGoCollector(collectors.WithGoCollectorRuntimeMetrics(collectors.GoRuntimeMetricsRule{
+			Matcher: regexp.MustCompile(`^/(gc/heap/live|memory/classes/(total|heap/released)|cpu/classes/(total|gc/total)):`),
+		})))
 		metricsMux := http.NewServeMux()
 		metricsMux.Handle("/metrics", promhttp.Handler())
 		metricsListener := server.SocketListen(cfg.MetricsListen)
@@ -397,7 +417,7 @@ func main() {
 			streamServer.StartStatsLogger(30 * time.Second)
 		}
 
-		syncer = internal.NewSyncer(indexes, store, syncReader, cfg, timing, broadcaster)
+		syncer = internal.NewSyncer(indexes, store, syncReader, cfg, memory, timing, broadcaster)
 		if err := syncer.Start(); err != nil {
 			logger.Fatal("Failed to start syncer: %v", err)
 		}
