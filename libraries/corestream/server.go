@@ -37,6 +37,7 @@ type streamClient struct {
 	closeChan        chan struct{}
 	closed           atomic.Bool
 	mu               sync.Mutex
+	writeMu          sync.Mutex
 	blocksSent       atomic.Uint64
 	connectTime      time.Time
 	disconnectReason string
@@ -228,13 +229,13 @@ func (s *Server) clientSendLoop(client *streamClient) {
 				LIB:  s.provider.GetLIB(),
 				HEAD: s.provider.GetHead(),
 			}
-			err := WriteMessage(client.conn, MsgTypeHeartbeat, EncodeHeartbeatMessage(hb))
+			err := client.write(MsgTypeHeartbeat, EncodeHeartbeatMessage(hb))
 			if err != nil {
 				client.setDisconnectReason(fmt.Sprintf("heartbeat write error: %v", err))
 				return
 			}
 		case msg := <-client.sendChan:
-			err := WriteMessage(client.conn, MsgTypeBlock, EncodeBlockMessage(msg))
+			err := client.write(MsgTypeBlock, EncodeBlockMessage(msg))
 			if err != nil {
 				client.setDisconnectReason(fmt.Sprintf("block write error: %v", err))
 				return
@@ -454,6 +455,13 @@ func (s *Server) removeClient(client *streamClient, reason string) {
 		client.id, finalReason, blocksSent, uptime, bps, clientCount, s.config.MaxClients)
 }
 
+// write keeps each frame whole: the send loop and query answers share one connection.
+func (c *streamClient) write(msgType uint8, payload []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return WriteMessage(c.conn, msgType, payload)
+}
+
 func (c *streamClient) setDisconnectReason(reason string) {
 	c.mu.Lock()
 	c.disconnectReason = reason
@@ -573,7 +581,7 @@ func (s *Server) handleQueryState(client *streamClient, payload []byte) {
 		LIB:       s.provider.GetLIB(),
 	}
 
-	WriteMessage(client.conn, MsgTypeQueryStateResponse, EncodeQueryStateResponseMessage(resp))
+	client.write(MsgTypeQueryStateResponse, EncodeQueryStateResponseMessage(resp))
 }
 
 func (s *Server) handleQueryBlock(client *streamClient, payload []byte) {
@@ -595,7 +603,7 @@ func (s *Server) handleQueryBlock(client *streamClient, payload []byte) {
 		Data:      blockData,
 	}
 
-	WriteMessage(client.conn, MsgTypeQueryBlockResponse, EncodeQueryBlockResponseMessage(resp))
+	client.write(MsgTypeQueryBlockResponse, EncodeQueryBlockResponseMessage(resp))
 }
 
 func (s *Server) handleQueryBlockBatch(client *streamClient, payload []byte) {
@@ -616,7 +624,7 @@ func (s *Server) handleQueryBlockBatch(client *streamClient, payload []byte) {
 		RequestID:   req.RequestID,
 		TotalBlocks: totalBlocks,
 	}
-	if err := WriteMessage(client.conn, MsgTypeQueryBlockBatchStart, EncodeQueryBlockBatchStartMessage(startResp)); err != nil {
+	if err := client.write(MsgTypeQueryBlockBatchStart, EncodeQueryBlockBatchStartMessage(startResp)); err != nil {
 		return
 	}
 
@@ -632,7 +640,7 @@ func (s *Server) handleQueryBlockBatch(client *streamClient, payload []byte) {
 			BlockNum:  blockNum,
 			Data:      blockData,
 		}
-		if err := WriteMessage(client.conn, MsgTypeQueryBlockBatchBlock, EncodeQueryBlockBatchBlockMessage(blockResp)); err != nil {
+		if err := client.write(MsgTypeQueryBlockBatchBlock, EncodeQueryBlockBatchBlockMessage(blockResp)); err != nil {
 			return
 		}
 	}
@@ -640,7 +648,7 @@ func (s *Server) handleQueryBlockBatch(client *streamClient, payload []byte) {
 	completeResp := &QueryBlockBatchCompleteMessage{
 		RequestID: req.RequestID,
 	}
-	WriteMessage(client.conn, MsgTypeQueryBlockBatchComplete, EncodeQueryBlockBatchCompleteMessage(completeResp))
+	client.write(MsgTypeQueryBlockBatchComplete, EncodeQueryBlockBatchCompleteMessage(completeResp))
 }
 
 func (s *Server) handleQueryGlobs(client *streamClient, payload []byte) {
@@ -662,7 +670,7 @@ func (s *Server) handleQueryGlobs(client *streamClient, payload []byte) {
 			HEAD:      s.provider.GetHead(),
 			Actions:   []ActionData{},
 		}
-		WriteMessage(client.conn, MsgTypeQueryGlobsResponse, EncodeQueryGlobsResponseMessage(resp))
+		client.write(MsgTypeQueryGlobsResponse, EncodeQueryGlobsResponseMessage(resp))
 		return
 	}
 
@@ -679,7 +687,7 @@ func (s *Server) handleQueryGlobs(client *streamClient, payload []byte) {
 		Actions:   actions,
 	}
 
-	WriteMessage(client.conn, MsgTypeQueryGlobsResponse, EncodeQueryGlobsResponseMessage(resp))
+	client.write(MsgTypeQueryGlobsResponse, EncodeQueryGlobsResponseMessage(resp))
 }
 
 func (s *Server) sendQueryError(client *streamClient, requestID uint64, code uint16, message string) {
@@ -688,7 +696,7 @@ func (s *Server) sendQueryError(client *streamClient, requestID uint64, code uin
 		Code:      code,
 		Message:   message,
 	}
-	WriteMessage(client.conn, MsgTypeQueryError, EncodeQueryErrorMessage(errMsg))
+	client.write(MsgTypeQueryError, EncodeQueryErrorMessage(errMsg))
 }
 
 // DisconnectAll closes every client connection; clients reconnect with their saved cursor.
