@@ -20,6 +20,8 @@ type Entry struct {
 	GlobalSeq uint64
 }
 
+const bulkBufferStartCap = 1_000_000
+
 type Buffer struct {
 	mu sync.Mutex
 
@@ -37,8 +39,8 @@ type Buffer struct {
 
 func NewBuffer(db *pebble.DB) *Buffer {
 	b := &Buffer{
-		bufferA: make([]Entry, 0, 1_000_000),
-		bufferB: make([]Entry, 0, 1_000_000),
+		bufferA: make([]Entry, 0, bulkBufferStartCap),
+		bufferB: make([]Entry, 0, bulkBufferStartCap),
 		db:      db,
 	}
 	b.active = &b.bufferA
@@ -140,6 +142,16 @@ func (b *Buffer) waitForPreviousMerge() error {
 
 func (b *Buffer) WaitForMerge() error {
 	return b.waitForPreviousMerge()
+}
+
+// Release drops both backing arrays after the last merge; call it only after WaitForMerge.
+func (b *Buffer) Release() {
+	b.mu.Lock()
+	pending := *b.active
+	b.bufferA = append(make([]Entry, 0, max(bulkBufferStartCap, len(pending))), pending...)
+	b.bufferB = make([]Entry, 0, bulkBufferStartCap)
+	b.active = &b.bufferA
+	b.mu.Unlock()
 }
 
 func (b *Buffer) IsMerging() bool {

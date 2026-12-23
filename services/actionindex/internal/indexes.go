@@ -98,6 +98,7 @@ func (idx *Indexes) SetBulkMode(bulkMode bool) {
 
 	if wasBulk && !bulkMode {
 		idx.flushBulkBuffer()
+		idx.bulkBuffer.Release()
 		idx.walCompactor.Start(5 * time.Second)
 	} else if !wasBulk && bulkMode {
 		idx.walCompactor.Stop()
