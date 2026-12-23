@@ -249,20 +249,10 @@ func (sr *StreamReader) GetActionsByGlobalSeqs(globalSeqs []uint64) ([]chain.Act
 		return nil, nil, err
 	}
 
-	results := make([]chain.ActionTrace, len(resp.Actions))
-	for i, actionData := range resp.Actions {
-		cat := catFromBytes(actionData.Data)
-		blockTime := chain.Uint32ToTime(actionData.BlockTime)
-
-		minimalBlock := &blockData{
-			BlockNum:  actionData.BlockNum,
-			BlockTime: blockTime,
-		}
-
-		at := catToActionTrace(cat, minimalBlock, actionData.BlockNum, actionData.GlobalSeq)
-		results[i] = *at
+	results, err := resolvedActionTraces(globalSeqs, resp.Actions)
+	if err != nil {
+		return nil, nil, err
 	}
-
 	return results, nil, nil
 }
 

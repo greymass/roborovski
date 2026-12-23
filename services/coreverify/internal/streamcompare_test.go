@@ -32,7 +32,7 @@ func (f *fakeCore) GetBlock(n uint32) ([]byte, error) {
 
 func (f *fakeCore) GetBlockByGlob(uint64) (uint32, error) { return 0, errors.New("not supported") }
 
-func (f *fakeCore) GetActionsByGlobs([]uint64) ([]corestream.ActionData, error) {
+func (f *fakeCore) GetActionsByGlobs([]uint64) ([]corestream.ResolvedAction, error) {
 	return nil, errors.New("not supported")
 }
 

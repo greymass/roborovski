@@ -3,6 +3,7 @@ package corestream
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 )
 
@@ -24,8 +25,10 @@ const (
 	MsgTypeQueryBlockBatchBlock    uint8 = 0x16
 	MsgTypeQueryBlockBatchComplete uint8 = 0x17
 
-	MsgTypeQueryGlobs         uint8 = 0x18
-	MsgTypeQueryGlobsResponse uint8 = 0x19
+	MsgTypeQueryGlobs uint8 = 0x18
+	// Reserved: the unresolved globs answer of coreindex v1.0.2 and earlier.
+	MsgTypeQueryGlobsUnresolvedResponse uint8 = 0x19
+	MsgTypeQueryGlobsResponse           uint8 = 0x1A
 
 	MsgTypeQueryError uint8 = 0x20
 
@@ -117,7 +120,7 @@ type QueryGlobsResponseMessage struct {
 	RequestID uint64
 	LIB       uint32
 	HEAD      uint32
-	Actions   []ActionData
+	Actions   []ResolvedAction
 }
 
 type QueryErrorMessage struct {
@@ -437,66 +440,28 @@ func DecodeQueryGlobsMessage(payload []byte) (*QueryGlobsMessage, error) {
 }
 
 func EncodeQueryGlobsResponseMessage(msg *QueryGlobsResponseMessage) []byte {
-	totalSize := 20
-	for _, a := range msg.Actions {
-		totalSize += 20 + len(a.Data)
-	}
-	payload := make([]byte, totalSize)
+	payload := make([]byte, 20, 20+resolvedActionsSize(msg.Actions))
 	binary.LittleEndian.PutUint64(payload[0:8], msg.RequestID)
 	binary.LittleEndian.PutUint32(payload[8:12], msg.LIB)
 	binary.LittleEndian.PutUint32(payload[12:16], msg.HEAD)
 	binary.LittleEndian.PutUint32(payload[16:20], uint32(len(msg.Actions)))
-
-	offset := 20
-	for _, a := range msg.Actions {
-		binary.LittleEndian.PutUint64(payload[offset:offset+8], a.GlobalSeq)
-		binary.LittleEndian.PutUint32(payload[offset+8:offset+12], a.BlockNum)
-		binary.LittleEndian.PutUint32(payload[offset+12:offset+16], a.BlockTime)
-		binary.LittleEndian.PutUint32(payload[offset+16:offset+20], uint32(len(a.Data)))
-		copy(payload[offset+20:offset+20+len(a.Data)], a.Data)
-		offset += 20 + len(a.Data)
-	}
-	return payload
+	return appendResolvedActions(payload, msg.Actions)
 }
 
 func DecodeQueryGlobsResponseMessage(payload []byte) (*QueryGlobsResponseMessage, error) {
 	if len(payload) < 20 {
 		return nil, errors.New("query globs response too short")
 	}
-	msg := &QueryGlobsResponseMessage{
+	actions, err := decodeResolvedActions(payload[20:], binary.LittleEndian.Uint32(payload[16:20]))
+	if err != nil {
+		return nil, fmt.Errorf("query globs response: %w", err)
+	}
+	return &QueryGlobsResponseMessage{
 		RequestID: binary.LittleEndian.Uint64(payload[0:8]),
 		LIB:       binary.LittleEndian.Uint32(payload[8:12]),
 		HEAD:      binary.LittleEndian.Uint32(payload[12:16]),
-	}
-	count := binary.LittleEndian.Uint32(payload[16:20])
-	msg.Actions = make([]ActionData, 0, count)
-
-	offset := 20
-	for i := uint32(0); i < count; i++ {
-		if offset+20 > len(payload) {
-			return nil, errors.New("query globs response truncated")
-		}
-		globalSeq := binary.LittleEndian.Uint64(payload[offset : offset+8])
-		blockNum := binary.LittleEndian.Uint32(payload[offset+8 : offset+12])
-		blockTime := binary.LittleEndian.Uint32(payload[offset+12 : offset+16])
-		dataLen := binary.LittleEndian.Uint32(payload[offset+16 : offset+20])
-		offset += 20
-
-		if offset+int(dataLen) > len(payload) {
-			return nil, errors.New("query globs response action data truncated")
-		}
-		data := make([]byte, dataLen)
-		copy(data, payload[offset:offset+int(dataLen)])
-		offset += int(dataLen)
-
-		msg.Actions = append(msg.Actions, ActionData{
-			GlobalSeq: globalSeq,
-			BlockNum:  blockNum,
-			BlockTime: blockTime,
-			Data:      data,
-		})
-	}
-	return msg, nil
+		Actions:   actions,
+	}, nil
 }
 
 func EncodeQueryErrorMessage(msg *QueryErrorMessage) []byte {
@@ -558,79 +523,142 @@ func DecodeGetBlockResponse(payload []byte) (*GetBlockResponse, error) {
 type GetActionsByGlobsResponse struct {
 	LIB     uint32
 	HEAD    uint32
-	Actions []ActionData
+	Actions []ResolvedAction
 }
 
-type ActionData struct {
-	GlobalSeq uint64
-	BlockNum  uint32
-	BlockTime uint32
-	Data      []byte
+// GlobsAnswerFormat is the first byte of a get_actions_by_globs_binary answer.
+const GlobsAnswerFormat byte = 2
+
+// ErrGlobsAnswerFormat means coreindex answered a globs lookup in a format this reader cannot decode.
+var ErrGlobsAnswerFormat = errors.New("coreindex answered the globs lookup without resolved actions; upgrade coreindex to this reader's release")
+
+// ResolvedAction is an action record re-indexed against the names, transaction and data it refers to.
+type ResolvedAction struct {
+	GlobalSeq       uint64
+	BlockNum        uint32
+	BlockTime       uint32
+	ProducerBlockID [32]byte
+	TrxID           [32]byte
+	CpuUsageUs      uint32
+	NetUsageWords   uint32
+	Names           []uint64
+	Data            []byte
+	Record          []byte
+}
+
+const resolvedActionFixedSize = 8 + 4 + 4 + 32 + 32 + 4 + 4 + 4 + 4 + 4
+
+func resolvedActionsSize(actions []ResolvedAction) int {
+	n := 0
+	for i := range actions {
+		n += resolvedActionFixedSize + 8*len(actions[i].Names) + len(actions[i].Data) + len(actions[i].Record)
+	}
+	return n
+}
+
+func appendResolvedActions(buf []byte, actions []ResolvedAction) []byte {
+	le := binary.LittleEndian
+	for i := range actions {
+		a := &actions[i]
+		buf = le.AppendUint64(buf, a.GlobalSeq)
+		buf = le.AppendUint32(buf, a.BlockNum)
+		buf = le.AppendUint32(buf, a.BlockTime)
+		buf = append(buf, a.ProducerBlockID[:]...)
+		buf = append(buf, a.TrxID[:]...)
+		buf = le.AppendUint32(buf, a.CpuUsageUs)
+		buf = le.AppendUint32(buf, a.NetUsageWords)
+		buf = le.AppendUint32(buf, uint32(len(a.Names)))
+		for _, name := range a.Names {
+			buf = le.AppendUint64(buf, name)
+		}
+		buf = le.AppendUint32(buf, uint32(len(a.Data)))
+		buf = append(buf, a.Data...)
+		buf = le.AppendUint32(buf, uint32(len(a.Record)))
+		buf = append(buf, a.Record...)
+	}
+	return buf
+}
+
+func decodeResolvedActions(payload []byte, count uint32) ([]ResolvedAction, error) {
+	le := binary.LittleEndian
+	if uint64(count)*resolvedActionFixedSize > uint64(len(payload)) {
+		return nil, fmt.Errorf("%d actions cannot fit in %d bytes", count, len(payload))
+	}
+	actions := make([]ResolvedAction, count)
+	off := 0
+	need := func(n uint64) error {
+		if uint64(off)+n > uint64(len(payload)) {
+			return fmt.Errorf("action data truncated at byte %d", off)
+		}
+		return nil
+	}
+	for i := range actions {
+		a := &actions[i]
+		if err := need(8 + 4 + 4 + 32 + 32 + 4 + 4 + 4); err != nil {
+			return nil, err
+		}
+		a.GlobalSeq = le.Uint64(payload[off:])
+		a.BlockNum = le.Uint32(payload[off+8:])
+		a.BlockTime = le.Uint32(payload[off+12:])
+		copy(a.ProducerBlockID[:], payload[off+16:off+48])
+		copy(a.TrxID[:], payload[off+48:off+80])
+		a.CpuUsageUs = le.Uint32(payload[off+80:])
+		a.NetUsageWords = le.Uint32(payload[off+84:])
+		nameCount := le.Uint32(payload[off+88:])
+		off += 92
+		if err := need(8 * uint64(nameCount)); err != nil {
+			return nil, err
+		}
+		a.Names = make([]uint64, nameCount)
+		for j := range a.Names {
+			a.Names[j] = le.Uint64(payload[off:])
+			off += 8
+		}
+		for _, field := range []*[]byte{&a.Data, &a.Record} {
+			if err := need(4); err != nil {
+				return nil, err
+			}
+			n := le.Uint32(payload[off:])
+			off += 4
+			if err := need(uint64(n)); err != nil {
+				return nil, err
+			}
+			*field = make([]byte, n)
+			copy(*field, payload[off:])
+			off += int(n)
+		}
+	}
+	if off != len(payload) {
+		return nil, fmt.Errorf("%d bytes left after %d actions", len(payload)-off, count)
+	}
+	return actions, nil
 }
 
 func EncodeGetActionsByGlobsResponse(resp *GetActionsByGlobsResponse) []byte {
-	totalSize := 12
-	for _, a := range resp.Actions {
-		totalSize += 20 + len(a.Data)
-	}
-
-	payload := make([]byte, totalSize)
-	binary.LittleEndian.PutUint32(payload[0:4], resp.LIB)
-	binary.LittleEndian.PutUint32(payload[4:8], resp.HEAD)
-	binary.LittleEndian.PutUint32(payload[8:12], uint32(len(resp.Actions)))
-
-	offset := 12
-	for _, a := range resp.Actions {
-		binary.LittleEndian.PutUint64(payload[offset:offset+8], a.GlobalSeq)
-		binary.LittleEndian.PutUint32(payload[offset+8:offset+12], a.BlockNum)
-		binary.LittleEndian.PutUint32(payload[offset+12:offset+16], a.BlockTime)
-		binary.LittleEndian.PutUint32(payload[offset+16:offset+20], uint32(len(a.Data)))
-		copy(payload[offset+20:offset+20+len(a.Data)], a.Data)
-		offset += 20 + len(a.Data)
-	}
-
-	return payload
+	payload := make([]byte, 13, 13+resolvedActionsSize(resp.Actions))
+	payload[0] = GlobsAnswerFormat
+	binary.LittleEndian.PutUint32(payload[1:5], resp.LIB)
+	binary.LittleEndian.PutUint32(payload[5:9], resp.HEAD)
+	binary.LittleEndian.PutUint32(payload[9:13], uint32(len(resp.Actions)))
+	return appendResolvedActions(payload, resp.Actions)
 }
 
 func DecodeGetActionsByGlobsResponse(payload []byte) (*GetActionsByGlobsResponse, error) {
-	if len(payload) < 12 {
+	if len(payload) < 13 {
 		return nil, errors.New("get_actions_by_globs response too short")
 	}
-
-	resp := &GetActionsByGlobsResponse{
-		LIB:  binary.LittleEndian.Uint32(payload[0:4]),
-		HEAD: binary.LittleEndian.Uint32(payload[4:8]),
+	if payload[0] != GlobsAnswerFormat {
+		return nil, fmt.Errorf("%w (format byte 0x%02x, want 0x%02x)", ErrGlobsAnswerFormat, payload[0], GlobsAnswerFormat)
 	}
-	count := binary.LittleEndian.Uint32(payload[8:12])
-	resp.Actions = make([]ActionData, 0, count)
-
-	offset := 12
-	for i := uint32(0); i < count; i++ {
-		if offset+20 > len(payload) {
-			return nil, errors.New("get_actions_by_globs response truncated")
-		}
-		globalSeq := binary.LittleEndian.Uint64(payload[offset : offset+8])
-		blockNum := binary.LittleEndian.Uint32(payload[offset+8 : offset+12])
-		blockTime := binary.LittleEndian.Uint32(payload[offset+12 : offset+16])
-		dataLen := binary.LittleEndian.Uint32(payload[offset+16 : offset+20])
-		offset += 20
-
-		if offset+int(dataLen) > len(payload) {
-			return nil, errors.New("get_actions_by_globs action data truncated")
-		}
-		data := make([]byte, dataLen)
-		copy(data, payload[offset:offset+int(dataLen)])
-		offset += int(dataLen)
-
-		resp.Actions = append(resp.Actions, ActionData{
-			GlobalSeq: globalSeq,
-			BlockNum:  blockNum,
-			BlockTime: blockTime,
-			Data:      data,
-		})
+	actions, err := decodeResolvedActions(payload[13:], binary.LittleEndian.Uint32(payload[9:13]))
+	if err != nil {
+		return nil, fmt.Errorf("get_actions_by_globs response: %w", err)
 	}
-
-	return resp, nil
+	return &GetActionsByGlobsResponse{
+		LIB:     binary.LittleEndian.Uint32(payload[1:5]),
+		HEAD:    binary.LittleEndian.Uint32(payload[5:9]),
+		Actions: actions,
+	}, nil
 }
 
 type GetStateResponse struct {

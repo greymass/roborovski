@@ -2,6 +2,8 @@ package corestream
 
 import (
 	"bytes"
+	"encoding/binary"
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -201,46 +203,38 @@ func TestQueryGlobsMessageEmpty(t *testing.T) {
 	}
 }
 
+func testResolvedActions() []ResolvedAction {
+	return []ResolvedAction{
+		{
+			GlobalSeq: 100, BlockNum: 50000, BlockTime: 1700000000,
+			ProducerBlockID: [32]byte{1, 2, 3}, TrxID: [32]byte{4, 5, 6},
+			CpuUsageUs: 120, NetUsageWords: 16,
+			Names:  []uint64{11, 22, 33},
+			Data:   []byte("action1"),
+			Record: []byte{0xff, 1, 2},
+		},
+		{
+			GlobalSeq: 200, BlockNum: 50001, BlockTime: 1700000001,
+			Names:  []uint64{},
+			Data:   []byte{},
+			Record: []byte{7},
+		},
+	}
+}
+
 func TestQueryGlobsResponseMessage(t *testing.T) {
 	msg := &QueryGlobsResponseMessage{
 		RequestID: 77777,
 		LIB:       99000,
 		HEAD:      100000,
-		Actions: []ActionData{
-			{GlobalSeq: 100, BlockNum: 50000, BlockTime: 1700000000, Data: []byte("action1")},
-			{GlobalSeq: 200, BlockNum: 50001, BlockTime: 1700000001, Data: []byte("action2")},
-		},
+		Actions:   testResolvedActions(),
 	}
-	encoded := EncodeQueryGlobsResponseMessage(msg)
-	decoded, err := DecodeQueryGlobsResponseMessage(encoded)
+	decoded, err := DecodeQueryGlobsResponseMessage(EncodeQueryGlobsResponseMessage(msg))
 	if err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
-	if decoded.RequestID != msg.RequestID {
-		t.Errorf("RequestID mismatch: got %d, want %d", decoded.RequestID, msg.RequestID)
-	}
-	if decoded.LIB != msg.LIB {
-		t.Errorf("LIB mismatch: got %d, want %d", decoded.LIB, msg.LIB)
-	}
-	if decoded.HEAD != msg.HEAD {
-		t.Errorf("HEAD mismatch: got %d, want %d", decoded.HEAD, msg.HEAD)
-	}
-	if len(decoded.Actions) != len(msg.Actions) {
-		t.Fatalf("Actions length mismatch: got %d, want %d", len(decoded.Actions), len(msg.Actions))
-	}
-	for i, action := range decoded.Actions {
-		if action.GlobalSeq != msg.Actions[i].GlobalSeq {
-			t.Errorf("Action[%d] GlobalSeq mismatch: got %d, want %d", i, action.GlobalSeq, msg.Actions[i].GlobalSeq)
-		}
-		if action.BlockNum != msg.Actions[i].BlockNum {
-			t.Errorf("Action[%d] BlockNum mismatch: got %d, want %d", i, action.BlockNum, msg.Actions[i].BlockNum)
-		}
-		if action.BlockTime != msg.Actions[i].BlockTime {
-			t.Errorf("Action[%d] BlockTime mismatch: got %d, want %d", i, action.BlockTime, msg.Actions[i].BlockTime)
-		}
-		if !bytes.Equal(action.Data, msg.Actions[i].Data) {
-			t.Errorf("Action[%d] Data mismatch", i)
-		}
+	if !reflect.DeepEqual(decoded, msg) {
+		t.Errorf("got %+v, want %+v", decoded, msg)
 	}
 }
 
@@ -249,7 +243,7 @@ func TestQueryGlobsResponseMessageEmpty(t *testing.T) {
 		RequestID: 77777,
 		LIB:       99000,
 		HEAD:      100000,
-		Actions:   []ActionData{},
+		Actions:   []ResolvedAction{},
 	}
 	encoded := EncodeQueryGlobsResponseMessage(msg)
 	decoded, err := DecodeQueryGlobsResponseMessage(encoded)
@@ -663,44 +657,68 @@ func TestGetStateResponseShortPayload(t *testing.T) {
 
 func TestGetActionsByGlobsResponse(t *testing.T) {
 	resp := &GetActionsByGlobsResponse{
-		LIB:  99000,
-		HEAD: 100000,
-		Actions: []ActionData{
-			{GlobalSeq: 1001, BlockNum: 50000, BlockTime: 1700000000, Data: []byte("action one")},
-			{GlobalSeq: 1002, BlockNum: 50001, BlockTime: 1700000001, Data: []byte("action two")},
-			{GlobalSeq: 1003, BlockNum: 50002, BlockTime: 1700000002, Data: []byte("action three")},
-		},
+		LIB:     99000,
+		HEAD:    100000,
+		Actions: testResolvedActions(),
 	}
-
 	encoded := EncodeGetActionsByGlobsResponse(resp)
+	if encoded[0] != GlobsAnswerFormat {
+		t.Fatalf("first byte = %#x, want format %#x", encoded[0], GlobsAnswerFormat)
+	}
 	decoded, err := DecodeGetActionsByGlobsResponse(encoded)
 	if err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
+	if !reflect.DeepEqual(decoded, resp) {
+		t.Errorf("got %+v, want %+v", decoded, resp)
+	}
+}
 
-	if decoded.LIB != resp.LIB {
-		t.Errorf("LIB mismatch: got %d, want %d", decoded.LIB, resp.LIB)
+func encodeUnresolvedGlobsAnswer(lib, head uint32, records [][]byte) []byte {
+	out := binary.LittleEndian.AppendUint32(nil, lib)
+	out = binary.LittleEndian.AppendUint32(out, head)
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(records)))
+	for i, rec := range records {
+		out = binary.LittleEndian.AppendUint64(out, uint64(1000+i))
+		out = binary.LittleEndian.AppendUint32(out, 500)
+		out = binary.LittleEndian.AppendUint32(out, 1700000000)
+		out = binary.LittleEndian.AppendUint32(out, uint32(len(rec)))
+		out = append(out, rec...)
 	}
-	if decoded.HEAD != resp.HEAD {
-		t.Errorf("HEAD mismatch: got %d, want %d", decoded.HEAD, resp.HEAD)
-	}
-	if len(decoded.Actions) != len(resp.Actions) {
-		t.Fatalf("Actions length mismatch: got %d, want %d", len(decoded.Actions), len(resp.Actions))
-	}
+	return out
+}
 
-	for i, act := range decoded.Actions {
-		if act.GlobalSeq != resp.Actions[i].GlobalSeq {
-			t.Errorf("Action[%d] GlobalSeq mismatch", i)
+func TestGetActionsByGlobsResponseRejectsUnresolvedAnswer(t *testing.T) {
+	records := [][]byte{{0xd0, 0x40, 1, 2, 3, 4, 5}, {0xd0, 0x40, 9, 9}}
+	for _, lib := range []uint32{99000, 0x0102, 0x7702, 2} {
+		answer := encodeUnresolvedGlobsAnswer(lib, lib+10, records)
+		_, err := DecodeGetActionsByGlobsResponse(answer)
+		if err == nil {
+			t.Fatalf("LIB %#x: decoded an unresolved answer without error", lib)
 		}
-		if act.BlockNum != resp.Actions[i].BlockNum {
-			t.Errorf("Action[%d] BlockNum mismatch", i)
+		if byte(lib) != GlobsAnswerFormat && !errors.Is(err, ErrGlobsAnswerFormat) {
+			t.Errorf("LIB %#x: err = %v, want ErrGlobsAnswerFormat", lib, err)
 		}
-		if act.BlockTime != resp.Actions[i].BlockTime {
-			t.Errorf("Action[%d] BlockTime mismatch", i)
-		}
-		if !bytes.Equal(act.Data, resp.Actions[i].Data) {
-			t.Errorf("Action[%d] Data mismatch", i)
-		}
+	}
+}
+
+func TestResolvedActionsRejectTrailingBytes(t *testing.T) {
+	encoded := EncodeGetActionsByGlobsResponse(&GetActionsByGlobsResponse{Actions: testResolvedActions()})
+	if _, err := DecodeGetActionsByGlobsResponse(append(encoded, 0)); err == nil {
+		t.Error("expected error for trailing bytes")
+	}
+}
+
+func TestResolvedActionsRejectHugeCounts(t *testing.T) {
+	encoded := EncodeGetActionsByGlobsResponse(&GetActionsByGlobsResponse{})
+	binary.LittleEndian.PutUint32(encoded[9:13], 0xffffffff)
+	if _, err := DecodeGetActionsByGlobsResponse(encoded); err == nil {
+		t.Error("expected error for an action count larger than the payload")
+	}
+	one := EncodeGetActionsByGlobsResponse(&GetActionsByGlobsResponse{Actions: testResolvedActions()[:1]})
+	binary.LittleEndian.PutUint32(one[13+88:], 0xffffffff)
+	if _, err := DecodeGetActionsByGlobsResponse(one); err == nil {
+		t.Error("expected error for a name count larger than the payload")
 	}
 }
 
@@ -708,7 +726,7 @@ func TestGetActionsByGlobsResponseEmpty(t *testing.T) {
 	resp := &GetActionsByGlobsResponse{
 		LIB:     1000,
 		HEAD:    1500,
-		Actions: []ActionData{},
+		Actions: []ResolvedAction{},
 	}
 
 	encoded := EncodeGetActionsByGlobsResponse(resp)
@@ -731,16 +749,14 @@ func TestGetActionsByGlobsResponseShortPayload(t *testing.T) {
 
 func TestGetActionsByGlobsResponseTruncated(t *testing.T) {
 	resp := &GetActionsByGlobsResponse{
-		LIB:  1000,
-		HEAD: 1500,
-		Actions: []ActionData{
-			{GlobalSeq: 100, BlockNum: 500, BlockTime: 1700000000, Data: []byte("test")},
-		},
+		LIB:     1000,
+		HEAD:    1500,
+		Actions: testResolvedActions()[:1],
 	}
 
 	encoded := EncodeGetActionsByGlobsResponse(resp)
 
-	_, err := DecodeGetActionsByGlobsResponse(encoded[:15])
+	_, err := DecodeGetActionsByGlobsResponse(encoded[:30])
 	if err == nil {
 		t.Error("expected error for truncated action header")
 	}
@@ -769,13 +785,11 @@ func TestQueryGlobsResponseTruncated(t *testing.T) {
 		RequestID: 77777,
 		LIB:       99000,
 		HEAD:      100000,
-		Actions: []ActionData{
-			{GlobalSeq: 100, BlockNum: 50000, BlockTime: 1700000000, Data: []byte("action data")},
-		},
+		Actions:   testResolvedActions()[:1],
 	}
 	encoded := EncodeQueryGlobsResponseMessage(msg)
 
-	_, err := DecodeQueryGlobsResponseMessage(encoded[:25])
+	_, err := DecodeQueryGlobsResponseMessage(encoded[:40])
 	if err == nil {
 		t.Error("expected error for truncated action header")
 	}

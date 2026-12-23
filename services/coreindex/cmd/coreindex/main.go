@@ -77,54 +77,8 @@ func (p *streamBlockProvider) GetHead() uint32 {
 	return p.store.GetHead()
 }
 
-func (p *streamBlockProvider) GetActionsByGlobs(globalSeqs []uint64) ([]corestream.ActionData, error) {
-	if len(globalSeqs) == 0 {
-		return []corestream.ActionData{}, nil
-	}
-
-	type target struct {
-		globalSeq uint64
-		origIndex int
-	}
-	blockMap := make(map[uint32][]target)
-
-	for origIdx, glob := range globalSeqs {
-		blockNum, err := p.store.GetBlockByGlob(glob)
-		if err != nil {
-			return nil, fmt.Errorf("glob %d not found: %w", glob, err)
-		}
-		blockMap[blockNum] = append(blockMap[blockNum], target{globalSeq: glob, origIndex: origIdx})
-	}
-
-	results := make([]corestream.ActionData, len(globalSeqs))
-
-	for blockNum, targets := range blockMap {
-		blockBytes, err := p.store.GetBlock(blockNum)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read block %d: %w", blockNum, err)
-		}
-
-		blob := bytesToBlockBlob(blockBytes)
-		blockTimeUint32 := chain.TimeToUint32(blob.Block.BlockTime)
-
-		for i, cat := range blob.Cats {
-			globSeq := cat.GlobalSequence
-			for _, tgt := range targets {
-				if globSeq == tgt.globalSeq {
-					actionBytes := blob.CatsBytes[i]
-					results[tgt.origIndex] = corestream.ActionData{
-						GlobalSeq: globSeq,
-						BlockNum:  blockNum,
-						BlockTime: blockTimeUint32,
-						Data:      actionBytes,
-					}
-					break
-				}
-			}
-		}
-	}
-
-	return results, nil
+func (p *streamBlockProvider) GetActionsByGlobs(globalSeqs []uint64) ([]corestream.ResolvedAction, error) {
+	return resolveActionsByGlobs(p.store, globalSeqs)
 }
 
 type prefetchedStride struct {
@@ -1776,64 +1730,19 @@ func handleGetActionsByGlobsBinary(config *server.Config, store appendlog.StoreI
 	}
 	defer r.Body.Close()
 
-	if len(req.GlobalSeqs) == 0 {
-		resp := &corestream.GetActionsByGlobsResponse{
-			LIB:     store.GetLIB(),
-			HEAD:    store.GetHead(),
-			Actions: []corestream.ActionData{},
-		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Write(corestream.EncodeGetActionsByGlobsResponse(resp))
+	if len(req.GlobalSeqs) > maxGlobsPerLookup {
+		http.Error(w, fmt.Sprintf("Too many global sequences (max %d)", maxGlobsPerLookup), http.StatusBadRequest)
 		return
 	}
 
-	if len(req.GlobalSeqs) > 1000 {
-		http.Error(w, "Too many global sequences (max 1000)", http.StatusBadRequest)
+	results, err := resolveActionsByGlobs(store, req.GlobalSeqs)
+	if errors.Is(err, errGlobNotFound) {
+		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
-
-	type target struct {
-		globalSeq uint64
-		origIndex int
-	}
-	blockMap := make(map[uint32][]target)
-
-	for origIdx, glob := range req.GlobalSeqs {
-		blockNum, err := store.GetBlockByGlob(glob)
-		if err != nil {
-			http.Error(w, fmt.Sprintf("glob %d not found: %v", glob, err), http.StatusNotFound)
-			return
-		}
-		blockMap[blockNum] = append(blockMap[blockNum], target{globalSeq: glob, origIndex: origIdx})
-	}
-
-	results := make([]corestream.ActionData, len(req.GlobalSeqs))
-
-	for blockNum, targets := range blockMap {
-		blockBytes, err := store.GetBlock(blockNum)
-		if err != nil {
-			http.Error(w, fmt.Sprintf("failed to read block %d: %v", blockNum, err), http.StatusInternalServerError)
-			return
-		}
-
-		blob := bytesToBlockBlob(blockBytes)
-		blockTimeUint32 := chain.TimeToUint32(blob.Block.BlockTime)
-
-		for i, cat := range blob.Cats {
-			globSeq := cat.GlobalSequence
-			for _, tgt := range targets {
-				if globSeq == tgt.globalSeq {
-					actionBytes := blob.CatsBytes[i]
-					results[tgt.origIndex] = corestream.ActionData{
-						GlobalSeq: globSeq,
-						BlockNum:  blockNum,
-						BlockTime: blockTimeUint32,
-						Data:      actionBytes,
-					}
-					break
-				}
-			}
-		}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 
 	resp := &corestream.GetActionsByGlobsResponse{

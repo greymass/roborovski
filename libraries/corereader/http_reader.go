@@ -338,20 +338,10 @@ func (hr *HTTPReader) GetActionsByGlobalSeqs(globalSeqs []uint64) ([]chain.Actio
 		return nil, nil, fmt.Errorf("failed to decode actions response: %w", err)
 	}
 
-	results := make([]chain.ActionTrace, len(actionsResp.Actions))
-	for i, actionData := range actionsResp.Actions {
-		cat := catFromBytes(actionData.Data)
-		blockTime := chain.Uint32ToTime(actionData.BlockTime)
-
-		minimalBlock := &blockData{
-			BlockNum:  actionData.BlockNum,
-			BlockTime: blockTime,
-		}
-
-		at := catToActionTrace(cat, minimalBlock, actionData.BlockNum, actionData.GlobalSeq)
-		results[i] = *at
+	results, err := resolvedActionTraces(globalSeqs, actionsResp.Actions)
+	if err != nil {
+		return nil, nil, err
 	}
-
 	return results, nil, nil
 }
 
@@ -478,10 +468,6 @@ func extractNotificationsWithMetadataFiltered(blob *blockBlob, filterFunc Action
 	}
 
 	return notifs, actionMeta, filteredCount
-}
-
-func catToActionTrace(cat *compressedActionTrace, blkData *blockData, blockNum uint32, glob uint64) *chain.ActionTrace {
-	return cat.At(blkData, blockNum, glob)
 }
 
 func (hr *HTTPReader) FindFirstAvailableBlock(afterBlock uint32) (uint32, bool) {

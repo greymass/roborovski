@@ -18,7 +18,7 @@ var clientReadTimeout = 60 * time.Second
 type BlockProvider interface {
 	GetBlock(blockNum uint32) ([]byte, error)
 	GetBlockByGlob(glob uint64) (uint32, error)
-	GetActionsByGlobs(globalSeqs []uint64) ([]ActionData, error)
+	GetActionsByGlobs(globalSeqs []uint64) ([]ResolvedAction, error)
 	GetLIB() uint32
 	GetHead() uint32
 }
@@ -670,7 +670,7 @@ func (s *Server) handleQueryGlobs(client *streamClient, payload []byte) {
 			RequestID: req.RequestID,
 			LIB:       s.provider.GetLIB(),
 			HEAD:      s.provider.GetHead(),
-			Actions:   []ActionData{},
+			Actions:   []ResolvedAction{},
 		}
 		client.write(MsgTypeQueryGlobsResponse, EncodeQueryGlobsResponseMessage(resp))
 		return

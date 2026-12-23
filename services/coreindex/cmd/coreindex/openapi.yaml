@@ -162,7 +162,7 @@ paths:
       operationId: getActionsByGlobsBinary
       summary: Get actions by sequences
       description: |
-        Returns actions for the specified global sequence numbers in binary format.
+        Returns each requested action in binary format, with the names, transaction ID and data it refers to.
         Maximum 1000 global sequences per request.
       tags:
         - Legacy Blocks

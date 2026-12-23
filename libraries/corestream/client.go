@@ -1,6 +1,7 @@
 package corestream
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -317,11 +318,15 @@ func (c *Client) recvLoop() {
 		case MsgTypeQueryGlobsResponse:
 			resp, err := DecodeQueryGlobsResponseMessage(payload)
 			if err != nil {
+				c.failGlobsQuery(payload, err)
 				continue
 			}
 			if ch, ok := c.pendingQueries.Load(resp.RequestID); ok {
 				ch.(chan *QueryGlobsResponseMessage) <- resp
 			}
+
+		case MsgTypeQueryGlobsUnresolvedResponse:
+			c.failGlobsQuery(payload, ErrGlobsAnswerFormat)
 
 		case MsgTypeQueryError:
 			errMsg, err := DecodeQueryErrorMessage(payload)
@@ -577,6 +582,18 @@ func (c *Client) QueryBlockBatch(startBlock, endBlock uint32, timeout time.Durat
 		return nil, errors.New("query timeout")
 	case <-c.closeChan:
 		return nil, ErrAlreadyClosed
+	}
+}
+
+func (c *Client) failGlobsQuery(payload []byte, err error) {
+	if len(payload) < 8 {
+		return
+	}
+	if ch, ok := c.queryErrors.Load(binary.LittleEndian.Uint64(payload[0:8])); ok {
+		select {
+		case ch.(chan error) <- err:
+		default:
+		}
 	}
 }
 

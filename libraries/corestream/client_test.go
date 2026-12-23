@@ -20,13 +20,13 @@ type mockBlockProvider struct {
 	blocks  map[uint32][]byte
 	lib     uint32
 	head    uint32
-	actions map[uint64]ActionData
+	actions map[uint64]ResolvedAction
 }
 
 func newMockBlockProvider(startBlock, endBlock uint32) *mockBlockProvider {
 	p := &mockBlockProvider{
 		blocks:  make(map[uint32][]byte),
-		actions: make(map[uint64]ActionData),
+		actions: make(map[uint64]ResolvedAction),
 		lib:     endBlock,
 		head:    endBlock + 10,
 	}
@@ -49,10 +49,10 @@ func (p *mockBlockProvider) GetBlockByGlob(glob uint64) (uint32, error) {
 	return uint32(glob / 1000), nil
 }
 
-func (p *mockBlockProvider) GetActionsByGlobs(globalSeqs []uint64) ([]ActionData, error) {
+func (p *mockBlockProvider) GetActionsByGlobs(globalSeqs []uint64) ([]ResolvedAction, error) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	var result []ActionData
+	var result []ResolvedAction
 	for _, seq := range globalSeqs {
 		if action, ok := p.actions[seq]; ok {
 			result = append(result, action)
@@ -91,7 +91,7 @@ func (p *mockBlockProvider) AddBlock(blockNum uint32, data []byte) {
 	p.blocks[blockNum] = data
 }
 
-func (p *mockBlockProvider) AddAction(globalSeq uint64, action ActionData) {
+func (p *mockBlockProvider) AddAction(globalSeq uint64, action ResolvedAction) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.actions[globalSeq] = action
@@ -713,17 +713,21 @@ func TestClientServer_QueryBlockBatch(t *testing.T) {
 
 func TestClientServer_QueryGlobs(t *testing.T) {
 	provider := newMockBlockProvider(1, 100)
-	provider.AddAction(1001, ActionData{
+	provider.AddAction(1001, ResolvedAction{
 		GlobalSeq: 1001,
 		BlockNum:  50,
 		BlockTime: 1700000000,
+		Names:     []uint64{1},
 		Data:      []byte("action-1001"),
+		Record:    []byte{1},
 	})
-	provider.AddAction(1002, ActionData{
+	provider.AddAction(1002, ResolvedAction{
 		GlobalSeq: 1002,
 		BlockNum:  51,
 		BlockTime: 1700000001,
+		Names:     []uint64{2},
 		Data:      []byte("action-1002"),
+		Record:    []byte{2},
 	})
 
 	cfg := ServerConfig{
@@ -1229,7 +1233,7 @@ func TestQueryGlobs_AfterClose(t *testing.T) {
 	}
 }
 
-func serveQueryErrors(t *testing.T, message string) string {
+func serveQueries(t *testing.T, answer func(requestID uint64) (uint8, []byte)) string {
 	t.Helper()
 	sockPath := getTestSocketPath(t)
 	listener, err := net.Listen("unix", sockPath)
@@ -1255,15 +1259,62 @@ func serveQueryErrors(t *testing.T, message string) string {
 			if msgType == MsgTypeAck || len(payload) < 8 {
 				continue
 			}
-			requestID := binary.LittleEndian.Uint64(payload[0:8])
-			WriteMessage(conn, MsgTypeQueryError, EncodeQueryErrorMessage(&QueryErrorMessage{
-				RequestID: requestID,
-				Code:      ErrorCodeBlockNotFound,
-				Message:   message,
-			}))
+			msgType, answer := answer(binary.LittleEndian.Uint64(payload[0:8]))
+			WriteMessage(conn, msgType, answer)
 		}
 	}()
 	return sockPath
+}
+
+func serveQueryErrors(t *testing.T, message string) string {
+	return serveQueries(t, func(requestID uint64) (uint8, []byte) {
+		return MsgTypeQueryError, EncodeQueryErrorMessage(&QueryErrorMessage{
+			RequestID: requestID,
+			Code:      ErrorCodeBlockNotFound,
+			Message:   message,
+		})
+	})
+}
+
+func TestClientQueryGlobsRejectsUnresolvedAnswer(t *testing.T) {
+	sock := serveQueries(t, func(requestID uint64) (uint8, []byte) {
+		answer := binary.LittleEndian.AppendUint64(nil, requestID)
+		return MsgTypeQueryGlobsUnresolvedResponse, append(answer, encodeUnresolvedGlobsAnswer(100, 110, [][]byte{{0xd0, 0x40, 1, 2}})...)
+	})
+	client := NewClient(sock, DefaultClientConfig())
+	if err := client.Connect(1); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	start := time.Now()
+	_, err := client.QueryGlobs([]uint64{1000}, 5*time.Second)
+	if !errors.Is(err, ErrGlobsAnswerFormat) {
+		t.Fatalf("err = %v, want ErrGlobsAnswerFormat", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("returned after %v, want the format error at once", elapsed)
+	}
+}
+
+func TestClientQueryGlobsReturnsDecodeError(t *testing.T) {
+	sock := serveQueries(t, func(requestID uint64) (uint8, []byte) {
+		answer := EncodeQueryGlobsResponseMessage(&QueryGlobsResponseMessage{RequestID: requestID, Actions: testResolvedActions()})
+		return MsgTypeQueryGlobsResponse, answer[:len(answer)-1]
+	})
+	client := NewClient(sock, DefaultClientConfig())
+	if err := client.Connect(1); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	start := time.Now()
+	if _, err := client.QueryGlobs([]uint64{100, 200}, 5*time.Second); err == nil || err.Error() == "query timeout" {
+		t.Fatalf("err = %v, want the decode error", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("returned after %v, want the decode error at once", elapsed)
+	}
 }
 
 func TestClientQueriesReturnServerError(t *testing.T) {
