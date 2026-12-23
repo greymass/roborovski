@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 	"github.com/greymass/roborovski/libraries/corestream"
 	"github.com/greymass/roborovski/libraries/encoding"
 )
+
+const httpReaderIdleConnsPerHost = 64
 
 type HTTPReader struct {
 	baseURL      string
@@ -41,6 +44,7 @@ func NewHTTPReader(address string, isUnixSocket bool) (*HTTPReader, error) {
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return dialer.DialContext(ctx, "unix", address)
 			},
+			MaxIdleConnsPerHost: httpReaderIdleConnsPerHost,
 		}
 		client = &http.Client{
 			Timeout:   30 * time.Second,
@@ -48,12 +52,12 @@ func NewHTTPReader(address string, isUnixSocket bool) (*HTTPReader, error) {
 		}
 		baseURL = "http://unix"
 	} else {
-		transport = &http.Transport{}
+		transport = &http.Transport{MaxIdleConnsPerHost: httpReaderIdleConnsPerHost}
 		client = &http.Client{
 			Timeout:   30 * time.Second,
 			Transport: transport,
 		}
-		baseURL = address
+		baseURL = strings.TrimRight(address, "/")
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
