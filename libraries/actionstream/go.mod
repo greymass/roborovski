@@ -3,8 +3,8 @@ module github.com/greymass/roborovski/libraries/actionstream
 go 1.25.3
 
 require (
-	github.com/greymass/roborovski/libraries/chain v0.0.0
-	github.com/greymass/roborovski/libraries/logger v0.0.0
+	github.com/greymass/roborovski/libraries/chain v1.0.3
+	github.com/greymass/roborovski/libraries/logger v1.0.3
 )
 
 replace (

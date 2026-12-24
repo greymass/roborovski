@@ -3,21 +3,21 @@ module github.com/greymass/roborovski/services/coreindex
 go 1.25.3
 
 require (
-	github.com/greymass/roborovski/libraries/abicache v0.0.0
-	github.com/greymass/roborovski/libraries/chain v0.0.0
-	github.com/greymass/roborovski/libraries/compression v0.0.0
-	github.com/greymass/roborovski/libraries/config v0.0.0
-	github.com/greymass/roborovski/libraries/coremanifest v0.0.0
-	github.com/greymass/roborovski/libraries/corereader v0.0.0
-	github.com/greymass/roborovski/libraries/corestream v0.0.0
-	github.com/greymass/roborovski/libraries/encoding v0.0.0
-	github.com/greymass/roborovski/libraries/enforce v0.0.0
-	github.com/greymass/roborovski/libraries/fcraw v0.0.0
-	github.com/greymass/roborovski/libraries/logger v0.0.0
-	github.com/greymass/roborovski/libraries/openapi v0.0.0
-	github.com/greymass/roborovski/libraries/profiler v0.0.0
-	github.com/greymass/roborovski/libraries/server v0.0.0
-	github.com/greymass/roborovski/libraries/tracereader v0.0.0
+	github.com/greymass/roborovski/libraries/abicache v1.0.3
+	github.com/greymass/roborovski/libraries/chain v1.0.3
+	github.com/greymass/roborovski/libraries/compression v1.0.3
+	github.com/greymass/roborovski/libraries/config v1.0.3
+	github.com/greymass/roborovski/libraries/coremanifest v1.0.3
+	github.com/greymass/roborovski/libraries/corereader v1.0.3
+	github.com/greymass/roborovski/libraries/corestream v1.0.3
+	github.com/greymass/roborovski/libraries/encoding v1.0.3
+	github.com/greymass/roborovski/libraries/enforce v1.0.3
+	github.com/greymass/roborovski/libraries/fcraw v1.0.3
+	github.com/greymass/roborovski/libraries/logger v1.0.3
+	github.com/greymass/roborovski/libraries/openapi v1.0.3
+	github.com/greymass/roborovski/libraries/profiler v1.0.3
+	github.com/greymass/roborovski/libraries/server v1.0.3
+	github.com/greymass/roborovski/libraries/tracereader v1.0.3
 	github.com/klauspost/compress v1.18.1
 	github.com/prometheus/client_golang v1.22.0
 )

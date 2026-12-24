@@ -5,17 +5,17 @@ go 1.25.3
 require (
 	github.com/cockroachdb/pebble v1.1.5
 	github.com/cockroachdb/pebble/v2 v2.1.3
-	github.com/greymass/roborovski/libraries/abicache v0.0.0
-	github.com/greymass/roborovski/libraries/chain v0.0.0
-	github.com/greymass/roborovski/libraries/config v0.0.0
-	github.com/greymass/roborovski/libraries/coremanifest v0.0.0
-	github.com/greymass/roborovski/libraries/corereader v0.0.0
-	github.com/greymass/roborovski/libraries/encoding v0.0.0
-	github.com/greymass/roborovski/libraries/logger v0.0.0
-	github.com/greymass/roborovski/libraries/openapi v0.0.0
-	github.com/greymass/roborovski/libraries/profiler v0.0.0
-	github.com/greymass/roborovski/libraries/querytrace v0.0.0
-	github.com/greymass/roborovski/libraries/server v0.0.0
+	github.com/greymass/roborovski/libraries/abicache v1.0.3
+	github.com/greymass/roborovski/libraries/chain v1.0.3
+	github.com/greymass/roborovski/libraries/config v1.0.3
+	github.com/greymass/roborovski/libraries/coremanifest v1.0.3
+	github.com/greymass/roborovski/libraries/corereader v1.0.3
+	github.com/greymass/roborovski/libraries/encoding v1.0.3
+	github.com/greymass/roborovski/libraries/logger v1.0.3
+	github.com/greymass/roborovski/libraries/openapi v1.0.3
+	github.com/greymass/roborovski/libraries/profiler v1.0.3
+	github.com/greymass/roborovski/libraries/querytrace v1.0.3
+	github.com/greymass/roborovski/libraries/server v1.0.3
 	github.com/prometheus/client_golang v1.22.0
 	nhooyr.io/websocket v1.8.17
 )
@@ -40,9 +40,9 @@ require (
 	github.com/golang/snappy v0.0.5-0.20231225225746-43d5d4cd4e0e // indirect
 	github.com/google/pprof v0.0.0-20251213031049-b05bdaca462f // indirect
 	github.com/greymass/go-eosio v0.2.8 // indirect
-	github.com/greymass/roborovski/libraries/compression v0.0.0 // indirect
-	github.com/greymass/roborovski/libraries/corestream v0.0.0 // indirect
-	github.com/greymass/roborovski/libraries/enforce v0.0.0 // indirect
+	github.com/greymass/roborovski/libraries/compression v1.0.3 // indirect
+	github.com/greymass/roborovski/libraries/corestream v1.0.3 // indirect
+	github.com/greymass/roborovski/libraries/enforce v1.0.3 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/klauspost/compress v1.18.1 // indirect
 	github.com/kr/pretty v0.3.1 // indirect

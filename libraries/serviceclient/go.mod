@@ -2,7 +2,7 @@ module github.com/greymass/roborovski/libraries/serviceclient
 
 go 1.25.3
 
-require github.com/greymass/roborovski/libraries/encoding v0.0.0
+require github.com/greymass/roborovski/libraries/encoding v1.0.3
 
 require (
 	github.com/json-iterator/go v1.1.12 // indirect

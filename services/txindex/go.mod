@@ -4,13 +4,13 @@ go 1.25.3
 
 require (
 	github.com/greymass/go-eosio v0.2.8
-	github.com/greymass/roborovski/libraries/abicache v0.0.0
-	github.com/greymass/roborovski/libraries/chain v0.0.0
-	github.com/greymass/roborovski/libraries/coremanifest v0.0.0
-	github.com/greymass/roborovski/libraries/corereader v0.0.0
-	github.com/greymass/roborovski/libraries/logger v0.0.0
-	github.com/greymass/roborovski/libraries/openapi v0.0.0
-	github.com/greymass/roborovski/libraries/server v0.0.0
+	github.com/greymass/roborovski/libraries/abicache v1.0.3
+	github.com/greymass/roborovski/libraries/chain v1.0.3
+	github.com/greymass/roborovski/libraries/coremanifest v1.0.3
+	github.com/greymass/roborovski/libraries/corereader v1.0.3
+	github.com/greymass/roborovski/libraries/logger v1.0.3
+	github.com/greymass/roborovski/libraries/openapi v1.0.3
+	github.com/greymass/roborovski/libraries/server v1.0.3
 	github.com/prometheus/client_golang v1.22.0
 )
 
@@ -20,10 +20,10 @@ require (
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/buger/jsonparser v1.1.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/greymass/roborovski/libraries/compression v0.0.0 // indirect
-	github.com/greymass/roborovski/libraries/corestream v0.0.0 // indirect
-	github.com/greymass/roborovski/libraries/encoding v0.0.0 // indirect
-	github.com/greymass/roborovski/libraries/enforce v0.0.0 // indirect
+	github.com/greymass/roborovski/libraries/compression v1.0.3 // indirect
+	github.com/greymass/roborovski/libraries/corestream v1.0.3 // indirect
+	github.com/greymass/roborovski/libraries/encoding v1.0.3 // indirect
+	github.com/greymass/roborovski/libraries/enforce v1.0.3 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/klauspost/compress v1.18.1 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
