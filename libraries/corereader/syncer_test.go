@@ -103,3 +103,24 @@ func TestSyncActionsCatchUp(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncActionsStartsReaderAtStartBlock(t *testing.T) {
+	const start, lib = 29990, 30000
+	cfg := DefaultOpenConfig()
+	cfg.StartBlock = 2
+	local, err := Open("testdata/slices", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	p := &syncRecorder{next: start, end: lib}
+	p.syncer = NewSyncer(local, SyncConfig{BulkThreshold: 1000, LogInterval: time.Hour})
+	timeout := time.AfterFunc(5*time.Second, p.syncer.Stop)
+	defer timeout.Stop()
+	if err := p.syncer.SyncActions(p, start); err != nil {
+		t.Fatal(err)
+	}
+	if p.next != p.end+1 {
+		t.Fatalf("next block %d, want %d", p.next, p.end+1)
+	}
+}

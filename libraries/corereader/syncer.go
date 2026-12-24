@@ -232,6 +232,9 @@ func (s *Syncer) SyncActions(processor Processor, startBlock uint32) error {
 
 	stream, ok := s.reader.(StreamingReader)
 	streaming := ok && stream.IsStreaming()
+	if s.reader != nil && !streaming {
+		s.reader.SetCurrentBlock(startBlock)
+	}
 	useBulk := func(lib uint32) bool {
 		return !streaming && s.currentBlock < lib && lib-s.currentBlock > s.config.BulkThreshold
 	}
