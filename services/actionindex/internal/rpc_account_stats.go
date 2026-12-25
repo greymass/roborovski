@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/cockroachdb/pebble/v2"
 	"github.com/greymass/roborovski/libraries/chain"
 	"github.com/greymass/roborovski/libraries/server"
 )
@@ -51,20 +50,11 @@ func HandleAccountStats(indexes ActionIndexer, w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	chunkCount, err := idx.chunkReader.GetTotalCount(accountID)
+	totalActions, err := idx.chunkReader.GetTotalCount(accountID)
 	if err != nil {
 		writeAccountStatsError(w, "internal_error", err.Error(), http.StatusInternalServerError)
 		return
 	}
-
-	walSeqs, err := idx.walReader.GetEntriesForAccount(accountID)
-	if err != nil {
-		writeAccountStatsError(w, "internal_error", err.Error(), http.StatusInternalServerError)
-		return
-	}
-	walCount := len(walSeqs)
-
-	totalActions := chunkCount + walCount
 
 	resp := AccountStatsResponse{
 		Account:      accountName,
@@ -74,35 +64,22 @@ func HandleAccountStats(indexes ActionIndexer, w http.ResponseWriter, r *http.Re
 	if totalActions > 0 {
 		var firstSeq, lastSeq uint64
 
-		prefix := makeAccountActionsPrefix(accountID)
-		upperBound := incrementPrefix(prefix)
-		iter, iterErr := idx.db.NewIter(&pebble.IterOptions{
-			LowerBound: prefix,
-			UpperBound: upperBound,
-		})
-		if iterErr == nil {
-			if iter.First() {
-				_, baseSeq, ok := parseAccountActionsKey(iter.Key())
-				if ok {
-					firstSeq = baseSeq
-				}
-			}
-			if iter.Last() {
-				_, baseSeq, ok := parseAccountActionsKey(iter.Key())
-				if ok {
-					lastSeq = baseSeq
-				}
-			}
-			iter.Close()
+		first, err := idx.chunkReader.GetFirstN(accountID, 1)
+		if err != nil {
+			writeAccountStatsError(w, "internal_error", err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if len(first) > 0 {
+			firstSeq = first[0]
 		}
 
-		for _, seq := range walSeqs {
-			if firstSeq == 0 || seq < firstSeq {
-				firstSeq = seq
-			}
-			if seq > lastSeq {
-				lastSeq = seq
-			}
+		last, err := idx.chunkReader.GetLastN(accountID, 1)
+		if err != nil {
+			writeAccountStatsError(w, "internal_error", err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if len(last) > 0 {
+			lastSeq = last[len(last)-1]
 		}
 
 		resp.FirstActionSeq = firstSeq
