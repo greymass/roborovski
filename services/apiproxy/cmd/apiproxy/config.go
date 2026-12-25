@@ -35,10 +35,11 @@ type Config struct {
 	ClientIPHeader      string   `name:"client-ip-header" default:"X-Forwarded-For" help:"Header a trusted proxy puts the client IP in"`
 	RequireTrustedProxy bool     `name:"require-trusted-proxy" help:"Answer 403 to TCP peers outside trusted-proxies"`
 
-	GlobalRateLimit       int `name:"global-rate-limit" default:"1000" min:"1" max:"4611686018427387903" help:"Requests per second one client may make across all routes (burst is twice this)"`
-	GlobalCacheDuration   int `name:"global-cache-duration" default:"1" min:"0" max:"9223372036" help:"Global cache duration in seconds; 0 turns caching off for every route"`
-	GlobalTimeout         int `name:"global-timeout" default:"30" min:"1" max:"9223372031" help:"Seconds a route's backend request may take, response body included, when the route sets no timeout"`
-	MaxConcurrentRequests int `name:"max-concurrent-requests" default:"10000" min:"1" help:"Max concurrent requests"`
+	GlobalRateLimit       int      `name:"global-rate-limit" default:"1000" min:"1" max:"4611686018427387903" help:"Requests per second one client may make across all routes (burst is twice this)"`
+	RateLimitExempt       []string `name:"rate-limit-exempt" help:"Client addresses or CIDRs that no rate limit applies to, matched after trusted-proxies resolves the client"`
+	GlobalCacheDuration   int      `name:"global-cache-duration" default:"1" min:"0" max:"9223372036" help:"Global cache duration in seconds; 0 turns caching off for every route"`
+	GlobalTimeout         int      `name:"global-timeout" default:"30" min:"1" max:"9223372031" help:"Seconds a route's backend request may take, response body included, when the route sets no timeout"`
+	MaxConcurrentRequests int      `name:"max-concurrent-requests" default:"10000" min:"1" help:"Max concurrent requests"`
 
 	CircuitBreakerThreshold    int `name:"circuit-breaker-threshold" default:"5" min:"1" help:"Consecutive backend failures that open the backend's circuit"`
 	CircuitBreakerOpenDuration int `name:"circuit-breaker-open-duration" default:"10" min:"1" max:"9223372036" help:"Seconds a circuit stays open before health probes can close it"`
@@ -106,6 +107,9 @@ func (c *Config) Validate() error {
 	}
 	if c.RequireTrustedProxy && len(trusted) == 0 {
 		return fmt.Errorf("require-trusted-proxy needs at least one trusted-proxies entry")
+	}
+	if _, err := middleware.ParseRateLimitExempt(c.RateLimitExempt); err != nil {
+		return err
 	}
 
 	return nil

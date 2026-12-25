@@ -3,6 +3,7 @@ package middleware
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"sync"
 	"testing"
 	"time"
@@ -143,5 +144,23 @@ func TestConcurrentFirstRequestsShareBucket(t *testing.T) {
 	c.t = c.t.Add(200 * time.Millisecond)
 	if got := hit(h, "/test", "198.51.100.1:1").Code; got != http.StatusOK {
 		t.Fatalf("first replenished token unavailable after concurrent rejections: %d", got)
+	}
+}
+
+func TestExemptClientIsNeverLimited(t *testing.T) {
+	c := &clock{t: time.Unix(1000, 0)}
+	rl := NewRateLimiter(NewBuckets(1), func(r *http.Request) *Buckets { return nil })
+	rl.now = c.now
+	rl.Exempt([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")})
+	h := rl.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	for i := 0; i < 10; i++ {
+		if rec := hit(h, "/a", "10.0.0.101:1"); rec.Code != http.StatusOK {
+			t.Fatalf("exempt request %d: status %d", i, rec.Code)
+		}
+	}
+	hit(h, "/a", "198.51.100.1:1")
+	hit(h, "/a", "198.51.100.1:1")
+	if rec := hit(h, "/a", "198.51.100.1:1"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("other client: status %d, want 429", rec.Code)
 	}
 }

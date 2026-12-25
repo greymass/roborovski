@@ -34,10 +34,14 @@ func newRateLimiter(cfg *Config, routes interface {
 			perRoute[proxy.RouteKey(route.Path, route.Suffix)] = middleware.NewBuckets(route.RateLimit)
 		}
 	}
-	return middleware.NewRateLimiter(middleware.NewBuckets(cfg.GlobalRateLimit), func(r *http.Request) *middleware.Buckets {
+	rl := middleware.NewRateLimiter(middleware.NewBuckets(cfg.GlobalRateLimit), func(r *http.Request) *middleware.Buckets {
 		if key, ok := routes.Route(r.URL.Path); ok {
 			return perRoute[key]
 		}
 		return nil
 	})
+	if exempt, err := middleware.ParseRateLimitExempt(cfg.RateLimitExempt); err == nil {
+		rl.Exempt(exempt)
+	}
+	return rl
 }

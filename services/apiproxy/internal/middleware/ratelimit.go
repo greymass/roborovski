@@ -3,6 +3,7 @@ package middleware
 import (
 	"math"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"sync"
 	"time"
@@ -77,11 +78,32 @@ type RouteBuckets func(r *http.Request) *Buckets
 type RateLimiter struct {
 	global *Buckets
 	route  RouteBuckets
+	exempt []netip.Prefix
 	now    func() time.Time
 }
 
 func NewRateLimiter(global *Buckets, route RouteBuckets) *RateLimiter {
 	return &RateLimiter{global: global, route: route, now: time.Now}
+}
+
+func (rl *RateLimiter) Exempt(prefixes []netip.Prefix) {
+	rl.exempt = prefixes
+}
+
+func (rl *RateLimiter) isExempt(r *http.Request) bool {
+	if len(rl.exempt) == 0 {
+		return false
+	}
+	addr, ok := clientAddr(r)
+	if !ok {
+		return false
+	}
+	for _, prefix := range rl.exempt {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 func (rl *RateLimiter) allow(r *http.Request) (string, time.Duration) {
@@ -112,6 +134,10 @@ func (rl *RateLimiter) allow(r *http.Request) (string, time.Duration) {
 
 func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rl.isExempt(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if limit, wait := rl.allow(r); limit != "" {
 			metrics.RateLimitExceeded.WithLabelValues(RouteLabel(r), limit).Inc()
 			w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))

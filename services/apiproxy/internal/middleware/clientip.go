@@ -60,6 +60,14 @@ type ClientIP struct {
 }
 
 func ParseTrustedProxies(entries []string) ([]netip.Prefix, error) {
+	return parsePrefixes("trusted-proxies", entries)
+}
+
+func ParseRateLimitExempt(entries []string) ([]netip.Prefix, error) {
+	return parsePrefixes("rate-limit-exempt", entries)
+}
+
+func parsePrefixes(option string, entries []string) ([]netip.Prefix, error) {
 	var prefixes []netip.Prefix
 	for _, entry := range entries {
 		entry = strings.TrimSpace(entry)
@@ -75,19 +83,26 @@ func ParseTrustedProxies(entries []string) ([]netip.Prefix, error) {
 		if strings.Contains(entry, "/") {
 			prefix, err := netip.ParsePrefix(entry)
 			if err != nil {
-				return nil, fmt.Errorf("trusted-proxies: %q is not an address, CIDR or %q", entry, CloudflareKeyword)
+				return nil, fmt.Errorf("%s: %q is not an address, CIDR or %q", option, entry, CloudflareKeyword)
 			}
 			prefixes = append(prefixes, prefix.Masked())
 			continue
 		}
 		addr, err := netip.ParseAddr(entry)
 		if err != nil {
-			return nil, fmt.Errorf("trusted-proxies: %q is not an address, CIDR or %q", entry, CloudflareKeyword)
+			return nil, fmt.Errorf("%s: %q is not an address, CIDR or %q", option, entry, CloudflareKeyword)
 		}
 		addr = addr.Unmap()
 		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
 	}
 	return prefixes, nil
+}
+
+func clientAddr(r *http.Request) (netip.Addr, bool) {
+	if c, ok := r.Context().Value(clientKey{}).(client); ok {
+		return c.addr, c.addr.IsValid()
+	}
+	return peerAddr(r)
 }
 
 func NewClientIP(cfg ClientIPConfig) (*ClientIP, error) {
