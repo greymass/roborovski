@@ -99,6 +99,7 @@ func TestStep_Enabled(t *testing.T) {
 		t.Error("Step should have non-nil tracer when enabled")
 	}
 
+	time.Sleep(time.Millisecond)
 	step.WithCount(10).WithDetails("test details").End()
 
 	if len(tracer.steps) != 1 {
@@ -118,8 +119,8 @@ func TestStep_Enabled(t *testing.T) {
 	if s.details != "test details" {
 		t.Errorf("details = %q, want %q", s.details, "test details")
 	}
-	if s.duration <= 0 {
-		t.Error("duration should be positive")
+	if s.duration < time.Millisecond {
+		t.Errorf("duration = %v, want at least %v", s.duration, time.Millisecond)
 	}
 }
 
