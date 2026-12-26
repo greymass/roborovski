@@ -658,19 +658,17 @@ func (v *Validator) validateDataLog(sliceInfo SliceInfo, slicePath string, block
 			})
 			continue
 		}
-		if issue := v.validateRecord(f, sliceInfo, entry); issue != nil {
-			issues = append(issues, *issue)
-		}
+		issues = append(issues, v.validateRecord(f, sliceInfo, entry)...)
 	}
 
 	return issues
 }
 
 // validateRecord reads one record through its CRC, decompression and a full payload parse.
-func (v *Validator) validateRecord(f *os.File, sliceInfo SliceInfo, entry BlockIndexEntry) *ValidationIssue {
-	bad := func(kind, format string, args ...any) *ValidationIssue {
-		return &ValidationIssue{
-			Severity: "ERROR",
+func (v *Validator) validateRecord(f *os.File, sliceInfo SliceInfo, entry BlockIndexEntry) []ValidationIssue {
+	issue := func(severity, kind, format string, args ...any) ValidationIssue {
+		return ValidationIssue{
+			Severity: severity,
 			Type:     kind,
 			SliceNum: sliceInfo.SliceNum,
 			BlockNum: entry.BlockNum,
@@ -678,23 +676,30 @@ func (v *Validator) validateRecord(f *os.File, sliceInfo SliceInfo, entry BlockI
 			Message:  fmt.Sprintf("Block %d: ", entry.BlockNum) + fmt.Sprintf(format, args...),
 		}
 	}
-	payload, err := readRecord(f, entry)
+	bad := func(kind, format string, args ...any) ValidationIssue {
+		return issue("ERROR", kind, format, args...)
+	}
+	payload, reads, err := readRecord(f, entry)
 	if err != nil {
-		return bad("RECORD_CORRUPT", "%v", err)
+		return []ValidationIssue{bad("RECORD_CORRUPT", "%v", err)}
+	}
+	var issues []ValidationIssue
+	if reads > 1 {
+		issues = append(issues, issue("WARNING", "RECORD_REREAD", "passed its size and CRC checks on read %d of %d", reads, storeReadAttempts))
 	}
 	if len(payload) < 40 {
-		return bad("RECORD_CORRUPT", "payload holds %d bytes", len(payload))
+		return append(issues, bad("RECORD_CORRUPT", "payload holds %d bytes", len(payload)))
 	}
 	if n := binary.LittleEndian.Uint32(payload[0:4]); n != entry.BlockNum {
-		return bad("BLOCK_NUM_MISMATCH", "payload names block %d", n)
+		return append(issues, bad("BLOCK_NUM_MISMATCH", "payload names block %d", n))
 	}
 	if _, _, err := corereader.PayloadWithoutElapsed(payload); err != nil {
-		return bad("PAYLOAD_PARSE_FAILED", "%v", err)
+		return append(issues, bad("PAYLOAD_PARSE_FAILED", "%v", err))
 	}
 	if v.manifest != nil && entry.BlockNum == v.manifest.Head && !bytes.Equal(payload[8:40], v.manifest.HeadID[:]) {
-		return bad("HEAD_ID_MISMATCH", "stored ID %x, manifest head ID %x", payload[8:40], v.manifest.HeadID[:])
+		return append(issues, bad("HEAD_ID_MISMATCH", "stored ID %x, manifest head ID %x", payload[8:40], v.manifest.HeadID[:]))
 	}
-	return nil
+	return issues
 }
 
 // Pre-computed name values for onblock detection

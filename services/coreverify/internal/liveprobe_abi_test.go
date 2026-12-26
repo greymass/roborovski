@@ -69,7 +69,7 @@ func rewriteActionData(t *testing.T, store string, block uint32, idx int, data [
 		if e.BlockNum != block {
 			continue
 		}
-		payload, err := s.payload(e)
+		payload, _, err := s.payload(e)
 		s.file.Close()
 		if err != nil {
 			t.Fatal(err)

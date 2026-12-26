@@ -262,7 +262,7 @@ func changeOneAction(t *testing.T, storeA, storeB string) uint32 {
 				if len(data) < 4 {
 					continue
 				}
-				payload, err := s.payload(entry)
+				payload, _, err := s.payload(entry)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -403,7 +403,7 @@ func changeOneElapsed(t *testing.T, storeA, storeB string, delta int64) uint32 {
 		if err != nil || len(raw) != 1 || len(raw[0].Actions) < 2 {
 			continue
 		}
-		payload, err := s.payload(entry)
+		payload, _, err := s.payload(entry)
 		if err != nil {
 			t.Fatal(err)
 		}

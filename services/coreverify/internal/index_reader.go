@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"os"
+	"time"
 
 	"github.com/greymass/roborovski/libraries/compression"
 )
@@ -161,25 +162,62 @@ func lastCommittedEntry(path string, n int) (endBlock uint32, globMin, globMax u
 	return last.BlockNum, first.GlobMin, last.GlobMax, nil
 }
 
-// readRecord reads one data.log record, checks its size prefix and CRC, and returns the decompressed payload.
-func readRecord(f *os.File, e BlockIndexEntry) ([]byte, error) {
-	frame := make([]byte, 4+int(e.Size)+4)
-	if _, err := f.ReadAt(frame, int64(e.Offset)); err != nil {
-		return nil, fmt.Errorf("read frame at offset %d: %w", e.Offset, err)
+const (
+	storeReadAttempts   = 5
+	storeReadRetryDelay = 5 * time.Millisecond
+)
+
+var storeReadAt = func(f *os.File, buf []byte, off int64) (int, error) {
+	return f.ReadAt(buf, off)
+}
+
+// mismatch marks a check failure that a later read of the same bytes can pass.
+type mismatch string
+
+func (m mismatch) Error() string { return string(m) }
+
+// retryRead repeats read while it fails a check: ZFS before 2.1.12 can return zeros for a page another process is mapping.
+func retryRead(read func() error) (reads int, err error) {
+	delay := storeReadRetryDelay
+	for reads = 1; ; reads++ {
+		err = read()
+		var m mismatch
+		if err == nil || !errors.As(err, &m) {
+			return reads, err
+		}
+		if reads == storeReadAttempts {
+			return reads, fmt.Errorf("%w (%d reads)", err, reads)
+		}
+		time.Sleep(delay)
+		delay *= 2
 	}
-	if size := binary.LittleEndian.Uint32(frame[0:4]); size != e.Size {
-		return nil, fmt.Errorf("size prefix %d does not match index size %d", size, e.Size)
+}
+
+// readRecord reads one data.log record, checks its size prefix and CRC, and returns the decompressed payload and the reads it took.
+func readRecord(f *os.File, e BlockIndexEntry) ([]byte, int, error) {
+	frame := make([]byte, 4+int(e.Size)+4)
+	reads, err := retryRead(func() error {
+		if _, err := storeReadAt(f, frame, int64(e.Offset)); err != nil {
+			return fmt.Errorf("read frame at offset %d: %w", e.Offset, err)
+		}
+		if size := binary.LittleEndian.Uint32(frame[0:4]); size != e.Size {
+			return mismatch(fmt.Sprintf("size prefix %d does not match index size %d", size, e.Size))
+		}
+		if want, got := binary.LittleEndian.Uint32(frame[4+e.Size:]), crc32.ChecksumIEEE(frame[4:4+e.Size]); want != got {
+			return mismatch(fmt.Sprintf("CRC mismatch: trailer %08x, computed %08x", want, got))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, reads, err
 	}
 	body := frame[4 : 4+e.Size]
-	if want, got := binary.LittleEndian.Uint32(frame[4+e.Size:]), crc32.ChecksumIEEE(body); want != got {
-		return nil, fmt.Errorf("CRC mismatch: trailer %08x, computed %08x", want, got)
-	}
 	if len(body) >= 4 && binary.LittleEndian.Uint32(body[0:4]) == 0xFD2FB528 {
 		out, err := compression.ZstdDecompress(nil, body)
 		if err != nil {
-			return nil, fmt.Errorf("zstd: %w", err)
+			return nil, reads, fmt.Errorf("zstd: %w", err)
 		}
-		return out, nil
+		return out, reads, nil
 	}
-	return body, nil
+	return body, reads, nil
 }

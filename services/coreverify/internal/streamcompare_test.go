@@ -88,7 +88,7 @@ func fixturePayloads(t *testing.T, n int) (uint32, map[uint32][]byte) {
 		if i > 0 && nums[i] != nums[i-1]+1 {
 			t.Fatalf("fixture blocks are not contiguous at %d", nums[i])
 		}
-		p, err := s.payload(s.entries[nums[i]])
+		p, _, err := s.payload(s.entries[nums[i]])
 		if err != nil {
 			t.Fatal(err)
 		}

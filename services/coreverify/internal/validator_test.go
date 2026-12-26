@@ -97,7 +97,7 @@ func committedStore(t *testing.T) (string, *coremanifest.Manifest) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, err := readRecord(f, last)
+	payload, _, err := readRecord(f, last)
 	f.Close()
 	if err != nil {
 		t.Fatal(err)

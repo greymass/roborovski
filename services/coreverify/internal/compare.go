@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -137,6 +138,7 @@ type CompareReport struct {
 	StaleEmptySamples    []uint32          `json:"stale_empty_data_samples,omitempty"`
 	StaleLayoutBlocks    int               `json:"stale_data_layout_blocks,omitempty"`
 	OpenTailSlices       int               `json:"open_tail_slices,omitempty"`
+	Rereads              int               `json:"rereads,omitempty"`
 	Cases                map[string]int    `json:"cases"`
 	SnapshotABIEntries   []ABIEntryInfo    `json:"snapshot_abi_entries,omitempty"`
 	Issues               []ValidationIssue `json:"issues"`
@@ -291,6 +293,24 @@ func (c *Comparer) Compare() (*CompareReport, error) {
 
 func (c *Comparer) diff(kind string, issue ValidationIssue) {
 	c.diffN(kind, 1, issue)
+}
+
+// reread records a check that failed and then passed on a later read, which a failing disk would also show.
+func (c *Comparer) reread(reads int, issue ValidationIssue) {
+	issue.Severity = "WARNING"
+	issue.Type = "REREAD"
+	issue.Message = fmt.Sprintf("%s passed on read %d of %d", issue.Message, reads, storeReadAttempts)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.report.Rereads++
+	if c.onIssue != nil {
+		c.onIssue(issue)
+	}
+	if len(c.report.Issues) >= maxReportedIssues {
+		c.report.IssuesTruncated = true
+		return
+	}
+	c.report.Issues = append(c.report.Issues, issue)
 }
 
 func (c *Comparer) diffN(kind string, n int, issue ValidationIssue) {
@@ -452,25 +472,44 @@ func (s *storeSlice) header() ([]byte, error) {
 	return buf, nil
 }
 
-func (s *storeSlice) payload(e BlockIndexEntry) ([]byte, error) {
+func (s *storeSlice) payload(e BlockIndexEntry) ([]byte, int, error) {
 	return readRecord(s.file, e)
 }
 
-func verifySHA256(dir string) (bool, string, error) {
+func verifySHA256(dir string) (ok bool, got string, reads int, err error) {
 	want, err := os.ReadFile(filepath.Join(dir, "sha256.txt"))
 	if os.IsNotExist(err) {
-		return true, "", nil
+		return true, "", 1, nil
 	}
 	if err != nil {
-		return false, "", err
+		return false, "", 1, err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "data.log"))
+	f, err := os.Open(filepath.Join(dir, "data.log"))
 	if err != nil {
-		return false, "", err
+		return false, "", 1, err
 	}
-	sum := sha256.Sum256(data)
-	got := hex.EncodeToString(sum[:])
-	return strings.TrimSpace(string(want)) == got, got, nil
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return false, "", 1, err
+	}
+	data := make([]byte, fi.Size())
+	reads, err = retryRead(func() error {
+		if _, err := storeReadAt(f, data, 0); err != nil {
+			return err
+		}
+		sum := sha256.Sum256(data)
+		got = hex.EncodeToString(sum[:])
+		if strings.TrimSpace(string(want)) != got {
+			return mismatch("sha256 differs")
+		}
+		return nil
+	})
+	var m mismatch
+	if errors.As(err, &m) {
+		return false, got, reads, nil
+	}
+	return err == nil, got, reads, err
 }
 
 func (c *Comparer) compareSlice(p slicePair, start, end uint32) {
@@ -551,7 +590,10 @@ func (c *Comparer) compareSlice(p slicePair, start, end uint32) {
 	for _, s := range []struct {
 		label, dir string
 	}{{"store", a.dir}, {"compare", b.dir}} {
-		ok, got, err := verifySHA256(s.dir)
+		ok, got, reads, err := verifySHA256(s.dir)
+		if ok && reads > 1 {
+			c.reread(reads, ValidationIssue{SliceNum: sliceNum, File: "data.log", Message: fmt.Sprintf("%s sha256.txt check", s.label)})
+		}
 		if err != nil || !ok {
 			msg := fmt.Sprintf("%s sha256.txt does not match data.log (computed %s)", s.label, got)
 			if err != nil {
@@ -672,9 +714,16 @@ func (c *Comparer) compareRun(sliceNum uint32, a, b *storeSlice, run []uint32) {
 	payloads := make(map[uint32]payloadPair, len(run))
 	for _, bn := range run {
 		var p payloadPair
-		p.a, p.errA = a.payload(a.entries[bn])
-		p.b, p.errB = b.payload(b.entries[bn])
+		var readsA, readsB int
+		p.a, readsA, p.errA = a.payload(a.entries[bn])
+		p.b, readsB, p.errB = b.payload(b.entries[bn])
 		payloads[bn] = p
+		if p.errA == nil && readsA > 1 {
+			c.reread(readsA, ValidationIssue{SliceNum: sliceNum, BlockNum: bn, File: "data.log", Message: "store frame check"})
+		}
+		if p.errB == nil && readsB > 1 {
+			c.reread(readsB, ValidationIssue{SliceNum: sliceNum, BlockNum: bn, File: "data.log", Message: "compare frame check"})
+		}
 	}
 	stale := make(map[uint32]bool)
 	defer func() {
@@ -1016,6 +1065,35 @@ type abiEntry struct {
 	offset   uint64
 	content  []byte
 	err      error
+	reads    int
+	dat      string
+}
+
+func (e *abiEntry) read(dat *os.File) error {
+	header := make([]byte, 16)
+	if _, err := storeReadAt(dat, header, int64(e.offset)); err != nil {
+		return fmt.Errorf("read header at %d: %w", e.offset, err)
+	}
+	if bn, ct := binary.LittleEndian.Uint32(header[0:4]), binary.LittleEndian.Uint64(header[4:12]); bn != e.blockNum || ct != e.contract {
+		return mismatch(fmt.Sprintf("abis.dat header at %d names block %d contract %s", e.offset, bn, chain.NameToString(ct)))
+	}
+	e.content = nil
+	if n := binary.LittleEndian.Uint32(header[12:16]); n > 0 {
+		e.content = make([]byte, n)
+		if _, err := storeReadAt(dat, e.content, int64(e.offset)+16); err != nil {
+			return fmt.Errorf("read content at %d: %w", e.offset, err)
+		}
+	}
+	return nil
+}
+
+func (e *abiEntry) reopen() error {
+	dat, err := os.Open(e.dat)
+	if err != nil {
+		return err
+	}
+	defer dat.Close()
+	return e.read(dat)
 }
 
 func loadABIEntries(root string, start, end uint32) ([]abiEntry, error) {
@@ -1042,17 +1120,8 @@ func loadABIEntries(root string, start, end uint32) ([]abiEntry, error) {
 		if e.blockNum < start || e.blockNum > end {
 			continue
 		}
-		header := make([]byte, 16)
-		if _, err := dat.ReadAt(header, int64(e.offset)); err != nil {
-			e.err = fmt.Errorf("read header at %d: %w", e.offset, err)
-		} else if bn, ct := binary.LittleEndian.Uint32(header[0:4]), binary.LittleEndian.Uint64(header[4:12]); bn != e.blockNum || ct != e.contract {
-			e.err = fmt.Errorf("abis.dat header at %d names block %d contract %s", e.offset, bn, chain.NameToString(ct))
-		} else if n := binary.LittleEndian.Uint32(header[12:16]); n > 0 {
-			e.content = make([]byte, n)
-			if _, err := dat.ReadAt(e.content, int64(e.offset)+16); err != nil {
-				e.err = fmt.Errorf("read content at %d: %w", e.offset, err)
-			}
-		}
+		e.dat = dat.Name()
+		e.reads, e.err = retryRead(func() error { return e.read(dat) })
 		out = append(out, e)
 	}
 	return out, nil
@@ -1118,6 +1187,9 @@ func (c *Comparer) compareABIs(start, end uint32) error {
 		entries []abiEntry
 	}{{"store", entriesA}, {"compare", entriesB}} {
 		for _, e := range s.entries {
+			if e.err == nil && e.reads > 1 {
+				c.reread(e.reads, ValidationIssue{BlockNum: e.blockNum, File: "abis.dat", Message: fmt.Sprintf("%s %s header check", s.label, chain.NameToString(e.contract))})
+			}
 			if e.err != nil {
 				c.diff(DiffABIDataError, ValidationIssue{BlockNum: e.blockNum, File: "abis.dat", Message: fmt.Sprintf("%s %s: %v", s.label, chain.NameToString(e.contract), e.err)})
 			}
@@ -1192,7 +1264,26 @@ func (c *Comparer) compareABIBlock(bn uint32, ga, gb []abiEntry) {
 		if ga[i].err != nil || gb[i].err != nil {
 			continue
 		}
-		if !bytes.Equal(canonicalABI(ga[i].content), canonicalABI(gb[i].content)) {
+		a, b := &ga[i], &gb[i]
+		first := true
+		reads, err := retryRead(func() error {
+			if !first {
+				if err := a.reopen(); err != nil {
+					return err
+				}
+				if err := b.reopen(); err != nil {
+					return err
+				}
+			}
+			first = false
+			if !bytes.Equal(canonicalABI(a.content), canonicalABI(b.content)) {
+				return mismatch("ABI content differs")
+			}
+			return nil
+		})
+		if err == nil && reads > 1 {
+			c.reread(reads, ValidationIssue{BlockNum: bn, File: "abis.dat", Message: fmt.Sprintf("ABI content check for %s", chain.NameToString(a.contract))})
+		} else if err != nil {
 			c.diff(DiffABIContentMismatch, ValidationIssue{BlockNum: bn, File: "abis.dat", Message: fmt.Sprintf("ABI for %s differs after canonical parsing", chain.NameToString(ga[i].contract))})
 		}
 	}
@@ -1237,10 +1328,17 @@ func (c *Comparer) PrintReport(report *CompareReport) {
 		logger.Printf("result", "COMPARISON FAILED - %d differences", report.TotalDifferences)
 	}
 	for _, issue := range report.Issues {
-		logger.Printf("error", "%s block %d - %s", issue.Type, issue.BlockNum, issue.Message)
+		level := "error"
+		if issue.Severity == "WARNING" {
+			level = "warning"
+		}
+		logger.Printf(level, "%s block %d - %s", issue.Type, issue.BlockNum, issue.Message)
 	}
 	if report.IssuesTruncated {
 		logger.Printf("warning", "only the first %d differences are listed", maxReportedIssues)
+	}
+	if report.Rereads > 0 {
+		logger.Printf("summary", "Rereads: %d checks passed only on a later read of the same bytes", report.Rereads)
 	}
 
 	var kinds []string
