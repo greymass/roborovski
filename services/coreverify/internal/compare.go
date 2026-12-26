@@ -239,6 +239,8 @@ func (c *Comparer) Compare() (*CompareReport, error) {
 	}
 
 	cfg := corereader.DefaultOpenConfig()
+	opts := corereader.SyncReaderOptions()
+	cfg.SliceReaderOptions = &opts
 	if c.readerA, err = corereader.Open(c.cfg.StorePath, cfg); err != nil {
 		return nil, fmt.Errorf("open store: %w", err)
 	}
