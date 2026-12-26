@@ -12,6 +12,8 @@ func TestConfigRefusesOutOfRangeValues(t *testing.T) {
 		{"--bulk-buffer-mb=0", "invalid value for bulk-buffer-mb: 0"},
 		{"--block-cache-size-mb=-1", "invalid value for block-cache-size-mb: -1"},
 		{"--lru-cache-slices=-1", "invalid value for lru-cache-slices: -1"},
+		{"--max-mapped-partitions=-1", "invalid value for max-mapped-partitions: -1"},
+		{"--max-mapped-partitions=65537", "invalid value for max-mapped-partitions: 65537"},
 		{"--merge-interval=-1", "invalid value for merge-interval: -1"},
 		{"--merge-threshold=0", "invalid value for merge-threshold: 0"},
 		{"--gogc=-1", "invalid value for gogc: -1"},
@@ -34,7 +36,7 @@ func TestConfigRefusesOutOfRangeValues(t *testing.T) {
 func TestConfigAcceptsDocumentedZeros(t *testing.T) {
 	t.Chdir(t.TempDir())
 	cfg, err := loadConfig([]string{
-		"--history-source=/tmp/x", "--block-cache-size-mb=0", "--lru-cache-slices=0", "--merge-interval=0", "--gogc=0", "--log-interval=0",
+		"--history-source=/tmp/x", "--block-cache-size-mb=0", "--lru-cache-slices=0", "--max-mapped-partitions=0", "--merge-interval=0", "--gogc=0", "--log-interval=0",
 	})
 	if err != nil {
 		t.Fatal(err)

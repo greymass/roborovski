@@ -123,6 +123,55 @@ func (s *LiveSyncer) syncLoop() {
 	}
 }
 
+type mergeEntry struct {
+	prefix3  [3]byte
+	blockNum uint32
+}
+
+func (s *LiveSyncer) mergePartition(partitionID uint16, entries []mergeEntry) error {
+	partition := s.idx.GetPartition(partitionID)
+	partition.mu.Lock()
+	defer partition.mu.Unlock()
+
+	if err := partition.Load(); err != nil {
+		return err
+	}
+	if !partition.loaded {
+		if err := os.MkdirAll(PartitionIDToDirPath(s.idx.basePath, partitionID), 0755); err != nil {
+			return err
+		}
+	}
+
+	path := PartitionIDToPath(s.idx.basePath, partitionID)
+	tmpPath := path + ".tmp"
+	writer := NewPartitionWriter(tmpPath)
+
+	if partition.loaded && partition.header != nil {
+		data := partition.mmapData[PartitionHeaderSize:]
+		count := int(partition.header.EntryCount)
+		for i := range count {
+			off := i * PartitionEntrySize
+			entry, _ := DecodePartitionEntry(data[off : off+PartitionEntrySize])
+			if entry != nil {
+				writer.AddEntry(entry.Prefix3, entry.BlockNum)
+			}
+		}
+	}
+
+	for _, e := range entries {
+		writer.AddEntry(e.prefix3, e.blockNum)
+	}
+
+	if err := writer.Finalize(); err != nil {
+		return err
+	}
+
+	partition.Unload()
+	s.idx.mapped.remove(partition)
+
+	return os.Rename(tmpPath, path)
+}
+
 func (s *LiveSyncer) processBlock(block *BlockData) (int, error) {
 	var entries []WALEntry
 	for _, trxIDHex := range block.TrxIDs {
@@ -153,59 +202,16 @@ func (s *LiveSyncer) TriggerMerge() error {
 
 	logger.Printf("sync", "Merging %d WAL entries into partitions", len(walEntries))
 
-	partitionEntries := make(map[uint16][]struct {
-		prefix3  [3]byte
-		blockNum uint32
-	})
+	partitionEntries := make(map[uint16][]mergeEntry)
 
 	for _, entry := range walEntries {
 		partitionID := Prefix5ToPartitionID(entry.Prefix5)
 		prefix3 := Prefix5ToPrefix3(entry.Prefix5)
-		partitionEntries[partitionID] = append(partitionEntries[partitionID], struct {
-			prefix3  [3]byte
-			blockNum uint32
-		}{prefix3, entry.BlockNum})
+		partitionEntries[partitionID] = append(partitionEntries[partitionID], mergeEntry{prefix3, entry.BlockNum})
 	}
 
 	for partitionID, entries := range partitionEntries {
-		partition := s.idx.GetPartition(partitionID)
-
-		if err := partition.Load(); err != nil {
-			return err
-		}
-		if !partition.loaded {
-			if err := os.MkdirAll(PartitionIDToDirPath(s.idx.basePath, partitionID), 0755); err != nil {
-				return err
-			}
-		}
-
-		path := PartitionIDToPath(s.idx.basePath, partitionID)
-		tmpPath := path + ".tmp"
-		writer := NewPartitionWriter(tmpPath)
-
-		if partition.loaded && partition.header != nil {
-			data := partition.mmapData[PartitionHeaderSize:]
-			count := int(partition.header.EntryCount)
-			for i := range count {
-				off := i * PartitionEntrySize
-				entry, _ := DecodePartitionEntry(data[off : off+PartitionEntrySize])
-				if entry != nil {
-					writer.AddEntry(entry.Prefix3, entry.BlockNum)
-				}
-			}
-		}
-
-		for _, e := range entries {
-			writer.AddEntry(e.prefix3, e.blockNum)
-		}
-
-		if err := writer.Finalize(); err != nil {
-			return err
-		}
-
-		partition.Unload()
-
-		if err := os.Rename(tmpPath, path); err != nil {
+		if err := s.mergePartition(partitionID, entries); err != nil {
 			return err
 		}
 	}

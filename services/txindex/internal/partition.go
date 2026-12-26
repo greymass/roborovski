@@ -1,18 +1,29 @@
 package internal
 
 import (
+	"container/list"
 	"fmt"
 	"os"
 	"sort"
+	"sync"
+	"sync/atomic"
 	"syscall"
 )
+
+var liveMappedPartitions atomic.Int64
+
+func MappedPartitions() int64 {
+	return liveMappedPartitions.Load()
+}
 
 type Partition struct {
 	id       uint16
 	path     string
+	mu       sync.RWMutex
 	mmapData []byte
 	header   *PartitionHeader
 	loaded   bool
+	lruElem  *list.Element
 }
 
 func NewPartition(id uint16, basePath string) *Partition {
@@ -65,6 +76,7 @@ func (p *Partition) Load() error {
 	p.mmapData = data
 	p.header = header
 	p.loaded = true
+	liveMappedPartitions.Add(1)
 	return nil
 }
 
@@ -73,6 +85,7 @@ func (p *Partition) Unload() error {
 		return nil
 	}
 	err := syscall.Munmap(p.mmapData)
+	liveMappedPartitions.Add(-1)
 	p.mmapData = nil
 	p.header = nil
 	p.loaded = false

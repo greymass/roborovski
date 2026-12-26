@@ -78,6 +78,16 @@ func main() {
 	logger.Printf("startup", "  workers: %d", cfg.Workers)
 	logger.Printf("startup", "  block-cache-size-mb: %d", cfg.BlockCacheMB)
 	logger.Printf("startup", "  lru-cache-slices: %d", cfg.LRUCacheSlices)
+	logger.Printf("startup", "  max-mapped-partitions: %d", cfg.MaxMappedPartitions)
+
+	budget := internal.NewMapBudget(cfg, isLocalDir(cfg.HistorySource))
+	mapLimit, err := internal.CheckMapCount(internal.MaxMapCountPath, budget)
+	if err != nil {
+		logger.Fatal("%v", err)
+	}
+	if mapLimit > 0 {
+		logger.Printf("startup", "  vm.max_map_count: %d (txindex needs %d)", mapLimit, budget.Total())
+	}
 
 	logger.Printf("startup", "API:")
 	if cfg.HTTPListen != "" && cfg.HTTPListen != "none" {
@@ -138,6 +148,11 @@ func main() {
 	if err != nil {
 		logger.Fatal("Failed to create transaction index: %v", err)
 	}
+	idx.LimitMappedPartitions(cfg.MaxMappedPartitions)
+	promauto.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "txindex_mapped_partitions",
+		Help: "Index partitions memory-mapped by txindex.",
+	}, func() float64 { return float64(internal.MappedPartitions()) })
 	promauto.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "txindex_indexed_head_block",
 		Help: "Last block txindex has indexed.",
