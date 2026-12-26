@@ -3,11 +3,15 @@ package corereader
 import (
 	"container/list"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/greymass/roborovski/libraries/compression"
 	"github.com/greymass/roborovski/libraries/logger"
@@ -198,90 +202,98 @@ func (pool *SliceBufferPool) LogStats() {
 }
 
 func loadSliceData(basePath string, sliceInfo SliceInfo) ([]byte, map[uint32]blockIndexEntry, error) {
-	sliceDir := filepath.Join(basePath, fmt.Sprintf("history_%010d-%010d",
-		sliceInfo.StartBlock, sliceInfo.MaxBlock))
-
-	blockIdxPath := filepath.Join(sliceDir, "blocks.index")
-	blockIdx, err := loadBlockIndexSimple(blockIdxPath)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to load block index: %w", err)
-	}
-
-	dataLogPath := filepath.Join(sliceDir, "data.log")
-
-	fi, err := os.Stat(dataLogPath)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to stat data.log: %w", err)
-	}
-	fileSize := fi.Size()
-
-	bufPtr := sliceDataPool.Get().(*[]byte)
-	buf := *bufPtr
-
-	// Grow buffer if needed (update the pointer's target)
-	if int64(cap(buf)) < fileSize {
-		buf = make([]byte, fileSize)
-		*bufPtr = buf
-	}
-
-	f, err := os.Open(dataLogPath)
-	if err != nil {
-		sliceDataPool.Put(bufPtr)
-		return nil, nil, fmt.Errorf("failed to open data.log: %w", err)
-	}
-
-	n, err := io.ReadFull(f, buf[:fileSize])
-	f.Close()
-	if err != nil {
-		sliceDataPool.Put(bufPtr)
-		return nil, nil, fmt.Errorf("failed to read data.log: %w", err)
-	}
-
-	return buf[:n], blockIdx, nil
+	data, index, _, err := loadSliceDataPooled(basePath, sliceInfo)
+	return data, index, err
 }
 
 // loadSliceDataPooled is like loadSliceData but returns the pool pointer for proper return.
 // The caller MUST call sliceDataPool.Put(poolPtr) when done with the data.
 func loadSliceDataPooled(basePath string, sliceInfo SliceInfo) (data []byte, index map[uint32]blockIndexEntry, poolPtr *[]byte, err error) {
+	return loadSliceBlocks(basePath, sliceInfo, 0, math.MaxUint32)
+}
+
+var readDataLog = func(f *os.File, buf []byte) error {
+	_, err := io.ReadFull(f, buf)
+	return err
+}
+
+const (
+	sliceReadAttempts   = 5
+	sliceReadRetryDelay = 5 * time.Millisecond
+)
+
+var errSliceChecksum = errors.New("slice data does not match its checksums")
+
+// loadSliceBlocks reads a slice again when blocks first to last fail their checksums: ZFS before 2.1.12 can return zeros for a page another reader is mapping.
+func loadSliceBlocks(basePath string, sliceInfo SliceInfo, first, last uint32) (data []byte, index map[uint32]blockIndexEntry, poolPtr *[]byte, err error) {
 	sliceDir := filepath.Join(basePath, fmt.Sprintf("history_%010d-%010d",
 		sliceInfo.StartBlock, sliceInfo.MaxBlock))
 
-	blockIdxPath := filepath.Join(sliceDir, "blocks.index")
-	blockIdx, err := loadBlockIndexSimple(blockIdxPath)
+	delay := sliceReadRetryDelay
+	for attempt := 1; ; attempt++ {
+		data, index, poolPtr, err = readSliceFiles(sliceDir)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		bad, ok := verifySliceBlocks(data, index, first, last)
+		if ok {
+			return data, index, poolPtr, nil
+		}
+		sliceDataPool.Put(poolPtr)
+		if attempt == sliceReadAttempts {
+			return nil, nil, nil, fmt.Errorf("block %d in slice %d after %d reads: %w", bad, sliceInfo.SliceNum, attempt, errSliceChecksum)
+		}
+		logger.Printf("warning", "Block %d in slice %d failed its checksum, reading the slice again", bad, sliceInfo.SliceNum)
+		time.Sleep(delay)
+		delay *= 2
+	}
+}
+
+func readSliceFiles(sliceDir string) ([]byte, map[uint32]blockIndexEntry, *[]byte, error) {
+	blockIdx, err := loadBlockIndexSimple(filepath.Join(sliceDir, "blocks.index"))
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to load block index: %w", err)
 	}
 
-	dataLogPath := filepath.Join(sliceDir, "data.log")
+	f, err := os.Open(filepath.Join(sliceDir, "data.log"))
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("failed to open data.log: %w", err)
+	}
+	defer f.Close()
 
-	fi, err := os.Stat(dataLogPath)
+	fi, err := f.Stat()
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to stat data.log: %w", err)
 	}
 	fileSize := fi.Size()
 
 	bufPtr := sliceDataPool.Get().(*[]byte)
-	buf := *bufPtr
-
-	if int64(cap(buf)) < fileSize {
-		buf = make([]byte, fileSize)
-		*bufPtr = buf
+	if int64(cap(*bufPtr)) < fileSize {
+		*bufPtr = make([]byte, fileSize)
 	}
+	data := (*bufPtr)[:fileSize]
 
-	f, err := os.Open(dataLogPath)
-	if err != nil {
-		sliceDataPool.Put(bufPtr)
-		return nil, nil, nil, fmt.Errorf("failed to open data.log: %w", err)
-	}
-
-	n, err := io.ReadFull(f, buf[:fileSize])
-	f.Close()
-	if err != nil {
+	if err := readDataLog(f, data); err != nil {
 		sliceDataPool.Put(bufPtr)
 		return nil, nil, nil, fmt.Errorf("failed to read data.log: %w", err)
 	}
+	return data, blockIdx, bufPtr, nil
+}
 
-	return buf[:n], blockIdx, bufPtr, nil
+func verifySliceBlocks(data []byte, index map[uint32]blockIndexEntry, first, last uint32) (uint32, bool) {
+	for blockNum, e := range index {
+		if blockNum >= first && blockNum <= last && !e.matchesData(data) {
+			return blockNum, false
+		}
+	}
+	return 0, true
+}
+
+func (e blockIndexEntry) matchesData(data []byte) bool {
+	end := e.Offset + 4 + uint64(e.Size)
+	return end+4 <= uint64(len(data)) &&
+		binary.LittleEndian.Uint32(data[e.Offset:]) == e.Size &&
+		crc32.ChecksumIEEE(data[e.Offset+4:end]) == binary.LittleEndian.Uint32(data[end:])
 }
 
 // ReturnSliceData returns a buffer to the pool.

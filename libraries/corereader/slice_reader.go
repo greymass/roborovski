@@ -2459,16 +2459,7 @@ func blockIndexMatchesData(idx map[uint32]blockIndexEntry, data []byte) bool {
 		}
 		seen = true
 	}
-	for _, e := range []blockIndexEntry{first, last} {
-		end := e.Offset + 4 + uint64(e.Size)
-		if end+4 > uint64(len(data)) || binary.LittleEndian.Uint32(data[e.Offset:]) != e.Size {
-			return false
-		}
-		if crc32.ChecksumIEEE(data[e.Offset+4:end]) != binary.LittleEndian.Uint32(data[end:]) {
-			return false
-		}
-	}
-	return true
+	return first.matchesData(data) && last.matchesData(data)
 }
 
 func (r *sliceReader) generation() uint64 {
@@ -3311,7 +3302,10 @@ func (sr *SliceReader) GetRawBlockBatchFiltered(startBlock, endBlock uint32, fil
 			break
 		}
 		if sliceInfo.Finalized {
-			data, index, err := loadSliceData(sr.basePath, *sliceInfo)
+			data, index, _, err := loadSliceBlocks(sr.basePath, *sliceInfo, startBlock, endBlock)
+			if errors.Is(err, errSliceChecksum) {
+				return nil, err
+			}
 			if err != nil {
 				continue
 			}
@@ -3842,7 +3836,10 @@ func (sr *SliceReader) GetRawBlocksBatch(startBlock, endBlock uint32) ([]RawBloc
 			break
 		}
 		if sliceInfo.Finalized {
-			data, index, err := loadSliceData(sr.basePath, *sliceInfo)
+			data, index, _, err := loadSliceBlocks(sr.basePath, *sliceInfo, startBlock, endBlock)
+			if errors.Is(err, errSliceChecksum) {
+				return nil, err
+			}
 			if err != nil {
 				continue
 			}
