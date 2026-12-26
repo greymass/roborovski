@@ -408,24 +408,24 @@ func (p *LiveProbe) restartLocked(process, evidence string, st *processState, pa
 	})
 }
 
-func (p *LiveProbe) writerUp(ringLen int) {
+func (p *LiveProbe) writerUp(ringLen int, askedUs int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	st := &p.writer
 	if st.seen && ringLen < st.ringLen {
 		p.restartLocked("writer", fmt.Sprintf("recent ring shrank from %d to %d entries", st.ringLen, ringLen), st, probePaths)
 	}
-	st.seen, st.lastUpUs, st.ringLen = true, p.nowUs(), ringLen
+	st.seen, st.lastUpUs, st.ringLen = true, askedUs, ringLen
 }
 
-func (p *LiveProbe) coreindexUp(startedUs int64) {
+func (p *LiveProbe) coreindexUp(startedUs, askedUs int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	st := &p.coreindex
 	if st.seen && startedUs != st.startedUs {
 		p.restartLocked("coreindex", fmt.Sprintf("started_at_us changed from %d to %d", st.startedUs, startedUs), st, []string{PathHTTP, PathABI, PathStream})
 	}
-	st.seen, st.lastUpUs, st.startedUs = true, p.nowUs(), startedUs
+	st.seen, st.lastUpUs, st.startedUs = true, askedUs, startedUs
 }
 
 func (p *LiveProbe) blockLocked(n uint32) *probeBlock {
@@ -465,12 +465,13 @@ func (p *LiveProbe) every(ctx context.Context, interval time.Duration, fn func()
 
 func (p *LiveProbe) pollWriter(ctx context.Context) {
 	p.every(ctx, p.cfg.PollInterval, func() {
+		askedUs := p.nowUs()
 		rows, err := p.fetchRecent()
 		p.endpoint("writer", err)
 		if err != nil {
 			return
 		}
-		p.writerUp(len(rows))
+		p.writerUp(len(rows), askedUs)
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		for _, r := range rows {
@@ -608,12 +609,13 @@ func (p *LiveProbe) pollHTTP(ctx context.Context) {
 	var retry []uint32
 	p.every(ctx, p.cfg.PollInterval, func() {
 		var info coreindexInfo
+		askedUs := p.nowUs()
 		err := p.getJSON(p.cfg.CoreindexURL+"/v1/history/get_info", &info)
 		p.endpoint("coreindex", err)
 		if err != nil {
 			return
 		}
-		p.coreindexUp(info.StartedUs)
+		p.coreindexUp(info.StartedUs, askedUs)
 		p.mu.Lock()
 		p.httpHead = info.Head
 		p.mu.Unlock()

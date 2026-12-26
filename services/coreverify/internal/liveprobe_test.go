@@ -21,12 +21,13 @@ import (
 )
 
 type fakeChain struct {
-	mu        sync.Mutex
-	rows      []recentRow
-	served    uint32
-	withhold  map[uint32]bool
-	startedUs int64
-	infoFails int
+	mu         sync.Mutex
+	rows       []recentRow
+	served     uint32
+	withhold   map[uint32]bool
+	startedUs  int64
+	infoFails  int
+	infoServed int
 }
 
 func (f *fakeChain) commit(n uint32, notifiedUs int64) {
@@ -69,6 +70,7 @@ func (f *fakeChain) handler() http.Handler {
 			http.Error(w, "busy", http.StatusInternalServerError)
 			return
 		}
+		f.infoServed++
 		fmt.Fprintf(w, `{"head_block_num":%d,"started_at_us":%d}`, f.served, f.startedUs)
 	})
 	mux.HandleFunc("/v1/history/get_block_binary", func(w http.ResponseWriter, r *http.Request) {

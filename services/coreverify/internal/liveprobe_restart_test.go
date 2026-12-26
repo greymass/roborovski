@@ -48,6 +48,27 @@ func (f *fakeChain) set(fn func()) {
 	fn()
 }
 
+// Polls run one at a time, so the second answer counted here comes from a request sent after the call.
+func (f *fakeChain) awaitInfoPolls(t *testing.T, n int) {
+	t.Helper()
+	f.mu.Lock()
+	want := f.infoServed + n
+	f.mu.Unlock()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		f.mu.Lock()
+		got := f.infoServed
+		f.mu.Unlock()
+		if got >= want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("coreindex answered %d of %d get_info polls", got-want+n, n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestLiveProbeTransientErrorStaysSteady(t *testing.T) {
 	f := &fakeChain{withhold: map[uint32]bool{}, startedUs: 1}
 	f.step(100)
@@ -87,12 +108,12 @@ func TestLiveProbeCoreindexRestartWindow(t *testing.T) {
 	f.step(100)
 	r := runFakeProbe(t, f, ProbeConfig{MinObservations: 1}, func() {
 		f.step(101)
-		time.Sleep(50 * time.Millisecond)
+		f.awaitInfoPolls(t, 2)
 		f.set(func() { f.infoFails = 30; f.startedUs = 2 })
 		f.step(102)
-		time.Sleep(400 * time.Millisecond)
+		f.awaitInfoPolls(t, 2)
 		f.step(103)
-		time.Sleep(50 * time.Millisecond)
+		f.awaitInfoPolls(t, 2)
 	})
 	if len(r.Restarts) != 1 || !strings.HasPrefix(r.Restarts[0], "coreindex:") || !strings.Contains(r.Restarts[0], "started_at_us changed from 1 to 2") {
 		t.Fatalf("restarts %v, want one coreindex restart", r.Restarts)
