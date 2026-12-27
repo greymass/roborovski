@@ -389,9 +389,16 @@ func (sr *SliceReader) discoverSlicesThrough(head uint32) {
 		if n := sr.sharedMetadata.getSliceCount(); n > 0 {
 			prev := sr.sharedMetadata.getSlice(n - 1)
 			if !prev.Finalized {
-				prev.Finalized = true
+				prevPath := slicePathFor(sr.basePath, prev.SliceNum)
+				pEnd, pMin, pMax, err := sr.boundedLastBlock(prev.SliceNum, filepath.Join(prevPath, "blocks.index"))
+				if err != nil {
+					logger.Printf("debug", "Slice %d is closed but its index is not readable: %v", prev.SliceNum, err)
+					break
+				}
+				prev.EndBlock, prev.GlobMin, prev.GlobMax, prev.Finalized = pEnd, pMin, pMax, true
 				sr.sharedMetadata.updateSlice(n-1, prev)
 				if sr.blockIndexCache != nil {
+					_ = sr.loadBlockIndexCacheSlice(prevPath, prev.SliceNum, prev.StartBlock, false)
 					sr.blockIndexCache.FinalizeSlice(prev.SliceNum)
 				}
 			}
