@@ -3,9 +3,9 @@ module github.com/greymass/roborovski/libraries/server
 go 1.25.3
 
 require (
-	github.com/greymass/roborovski/libraries/encoding v1.0.3
-	github.com/greymass/roborovski/libraries/enforce v1.0.3
-	github.com/greymass/roborovski/libraries/logger v1.0.3
+	github.com/greymass/roborovski/libraries/encoding v1.0.4
+	github.com/greymass/roborovski/libraries/enforce v1.0.4
+	github.com/greymass/roborovski/libraries/logger v1.0.4
 )
 
 require (
