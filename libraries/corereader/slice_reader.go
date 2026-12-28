@@ -383,8 +383,7 @@ type SliceInfo struct {
 type sliceReader struct {
 	sliceNum        uint32
 	basePath        string
-	blockIndex      map[uint32]blockIndexEntry
-	minBlock        uint32 // Cached minimum block number from blockIndex
+	index           *sliceIndex
 	blockFile       *os.File
 	mmapData        []byte
 	header          *DataLogHeader
@@ -1269,15 +1268,21 @@ func (sr *SliceReader) GetSliceBlockStats(sliceNum uint32) (*SliceBlockStats, er
 		Finalized:  sliceInfo.Finalized,
 	}
 
-	if len(reader.blockIndex) == 0 {
+	reader.mu.RLock()
+	entries, err := reader.index.all()
+	reader.mu.RUnlock()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read slice %d index: %w", sliceNum, err)
+	}
+	if len(entries) == 0 {
 		return stats, nil
 	}
 
-	stats.BlockCount = len(reader.blockIndex)
+	stats.BlockCount = len(entries)
 	stats.MinBlockSize = ^uint32(0)
 	stats.MinActions = int(^uint32(0))
 
-	for blockNum, entry := range reader.blockIndex {
+	for blockNum, entry := range entries {
 		actualBlockNum := stats.StartBlock + uint32(blockNum)
 		stats.TotalSizeBytes += int64(entry.Size)
 		actions := int(entry.GlobMax - entry.GlobMin + 1)
@@ -2113,13 +2118,10 @@ func (sr *SliceReader) loadSliceReaderFromDisk(sliceNum uint32) (*sliceReader, e
 		}
 		return nil, fmt.Errorf("failed to load slice %d: %w", sliceNum, err)
 	}
-	if lim, ok := sr.headLimit(); ok && len(reader.blockIndex) == 0 {
+	if lim, ok := sr.headLimit(); ok && reader.index.isEmpty() {
 		reader.close()
 		return nil, fmt.Errorf("slice %d has no blocks within the published view: %w %d", sliceNum, ErrBeyondHead, lim)
 	}
-
-	logger.Printf("debug", "Slice %d loaded: blockIndex has %d entries",
-		sliceNum, len(reader.blockIndex))
 
 	return reader, nil
 }
@@ -2286,25 +2288,17 @@ func newSliceReader(basePath string, sliceNum uint32, limit func() (uint32, bool
 		limit:    limit,
 	}
 
-	blockIdxPath := filepath.Join(basePath, "blocks.index")
-	blockIdx, err := loadBlockIndexSimple(blockIdxPath)
+	index, err := openSliceIndex(filepath.Join(basePath, "blocks.index"), limit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load block index: %w", err)
-	}
-	blockIdx = boundIndex(blockIdx, limit)
-	reader.blockIndex = blockIdx
-
-	// Cache minimum block number for binarySearchGlob fallback
-	for blockNum := range blockIdx {
-		if reader.minBlock == 0 || blockNum < reader.minBlock {
-			reader.minBlock = blockNum
-		}
 	}
 
 	blockFile, mmapData, header, err := openDataLog(filepath.Join(basePath, "data.log"))
 	if err != nil {
+		index.close()
 		return nil, err
 	}
+	reader.index = index
 	reader.blockFile = blockFile
 	reader.mmapData = mmapData
 	reader.header = header
@@ -2374,25 +2368,31 @@ func (r *sliceReader) dataLogReplacedLocked() bool {
 	return !os.SameFile(pathInfo, openInfo)
 }
 
-// loadBlockIndexLocked rereads blocks.index only if data.log is still the open file afterwards, so the index matches the mmap.
-func (r *sliceReader) loadBlockIndexLocked() (map[uint32]blockIndexEntry, error) {
+// reloadIndexLocked reopens blocks.index only if data.log is still the open file afterwards, so the index matches the mmap.
+func (r *sliceReader) reloadIndexLocked() error {
+	if !r.loaded {
+		return fmt.Errorf("slice %d reader is closed", r.sliceNum)
+	}
 	if !r.dataLogReplacedLocked() {
-		idx, err := loadBlockIndexSimple(filepath.Join(r.basePath, "blocks.index"))
+		index, err := openSliceIndex(filepath.Join(r.basePath, "blocks.index"), r.limit)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if !r.dataLogReplacedLocked() {
-			return boundIndex(idx, r.limit), nil
+			r.index.close()
+			r.index = index
+			return nil
 		}
+		index.close()
 	}
 	reopened, err := r.reopenIfReplacedLocked()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if reopened {
-		return r.blockIndex, nil
+	if !reopened {
+		return fmt.Errorf("slice %d data.log was replaced and its blocks.index is not ready", r.sliceNum)
 	}
-	return nil, fmt.Errorf("slice %d data.log was replaced and its blocks.index is not ready", r.sliceNum)
+	return nil
 }
 
 func (r *sliceReader) reopenIfReplacedLocked() (bool, error) {
@@ -2405,11 +2405,7 @@ func (r *sliceReader) reopenIfReplacedLocked() (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("failed to reopen replaced slice %d: %w", r.sliceNum, err)
 	}
-	blockIdx, err := loadBlockIndexSimple(filepath.Join(r.basePath, "blocks.index"))
-	blockIdx = boundIndex(blockIdx, r.limit)
-	if err == nil && !blockIndexMatchesData(blockIdx, mmapData) {
-		err = fmt.Errorf("blocks.index does not match the new data.log")
-	}
+	index, err := openMatchingIndex(filepath.Join(r.basePath, "blocks.index"), r.limit, mmapData)
 	if err != nil {
 		// Keep the old handle until the replacement's index is written; the next check retries.
 		if mmapData != nil {
@@ -2432,15 +2428,26 @@ func (r *sliceReader) reopenIfReplacedLocked() (bool, error) {
 	r.blockFile = blockFile
 	r.mmapData = mmapData
 	r.header = header
-	r.blockIndex = blockIdx
-	r.minBlock = 0
-	for blockNum := range blockIdx {
-		if r.minBlock == 0 || blockNum < r.minBlock {
-			r.minBlock = blockNum
-		}
-	}
+	r.index.close()
+	r.index = index
 	r.gen++
 	return true, nil
+}
+
+func openMatchingIndex(path string, limit func() (uint32, bool), data []byte) (*sliceIndex, error) {
+	index, err := openSliceIndex(path, limit)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := index.all()
+	if err == nil && !blockIndexMatchesData(entries, data) {
+		err = fmt.Errorf("blocks.index does not match the new data.log")
+	}
+	if err != nil {
+		index.close()
+		return nil, err
+	}
+	return index, nil
 }
 
 // blockIndexMatchesData checks the index's first and last records against data.log's size prefix and CRC.
@@ -2482,18 +2489,26 @@ func (r *sliceReader) close() error {
 		r.blockFile.Close()
 		r.blockFile = nil
 	}
+	r.index.close()
 
 	r.loaded = false
 	return nil
 }
 
 func (r *sliceReader) getGlobRangeFromBlockIndex() (uint64, uint64) {
-	if len(r.blockIndex) == 0 {
+	r.mu.RLock()
+	entries, err := r.index.all()
+	r.mu.RUnlock()
+	if err != nil {
+		logger.Printf("warning", "Slice %d index could not be read: %v", r.sliceNum, err)
+		return 0, 0
+	}
+	if len(entries) == 0 {
 		return 0, 0
 	}
 	var minGlob, maxGlob uint64
 	first := true
-	for _, entry := range r.blockIndex {
+	for _, entry := range entries {
 		if first {
 			minGlob = entry.GlobMin
 			maxGlob = entry.GlobMax
@@ -2542,76 +2557,37 @@ func (r *sliceReader) remapDataLog() error {
 
 func (r *sliceReader) readBlockData(blockNum uint32) ([]byte, error) {
 	r.mu.RLock()
-	entry, found := r.blockIndex[blockNum]
+	entry, found := r.index.lookup(blockNum)
 	if !found {
-		indexSize := len(r.blockIndex)
-
-		var minBlock, maxBlock uint32
-		first := true
-		for bn := range r.blockIndex {
-			if first {
-				minBlock, maxBlock = bn, bn
-				first = false
-			} else {
-				if bn < minBlock {
-					minBlock = bn
-				}
-				if bn > maxBlock {
-					maxBlock = bn
-				}
-			}
-		}
 		r.mu.RUnlock()
 
-		logger.Printf("debug", "Block %d not in cached index (slice %d has %d blocks, range %d-%d), attempting reload",
-			blockNum, r.sliceNum, indexSize, minBlock, maxBlock)
-
 		r.mu.Lock()
-		entry, found = r.blockIndex[blockNum]
+		entry, found = r.index.lookup(blockNum)
 		if !found {
-			logger.Printf("debug", "Reloading index from %s", filepath.Join(r.basePath, "blocks.index"))
-			freshIdx, err := r.loadBlockIndexLocked()
-			if err != nil {
+			logger.Printf("debug", "Block %d not in slice %d index, reloading %s", blockNum, r.sliceNum, filepath.Join(r.basePath, "blocks.index"))
+			if err := r.reloadIndexLocked(); err != nil {
 				r.mu.Unlock()
 				return nil, fmt.Errorf("failed to reload block index: %w", err)
 			}
-
-			entry, found = freshIdx[blockNum]
-			if !found {
-				var minBlock, maxBlock uint32
-				first := true
-				for bn := range freshIdx {
-					if first {
-						minBlock, maxBlock = bn, bn
-						first = false
-					} else {
-						if bn < minBlock {
-							minBlock = bn
-						}
-						if bn > maxBlock {
-							maxBlock = bn
-						}
-					}
-				}
-				r.mu.Unlock()
-				logger.Printf("debug", "Block %d not found even after reload (slice %d fresh index has %d blocks, range %d-%d)",
-					blockNum, r.sliceNum, len(freshIdx), minBlock, maxBlock)
-				return nil, fmt.Errorf("block %d not found in slice %d", blockNum, r.sliceNum)
-			}
-
-			oldSize := len(r.blockIndex)
-			r.blockIndex = freshIdx
-			logger.Printf("debug", "Reloaded slice %d index: %d → %d blocks", r.sliceNum, oldSize, len(freshIdx))
+			entry, found = r.index.lookup(blockNum)
 		}
-		entry = r.blockIndex[blockNum]
+		if !found {
+			r.mu.Unlock()
+			return nil, fmt.Errorf("block %d not found in slice %d", blockNum, r.sliceNum)
+		}
+		gen := r.gen
+		header := r.header
 		r.mu.Unlock()
-
-		r.mu.RLock()
+		return r.readBlockAt(blockNum, entry, gen, header)
 	}
 	gen := r.gen
 	header := r.header
 	r.mu.RUnlock()
+	return r.readBlockAt(blockNum, entry, gen, header)
+}
 
+// readBlockAt reads the record at entry, starting over when the slice was reopened since gen.
+func (r *sliceReader) readBlockAt(blockNum uint32, entry blockIndexEntry, gen uint64, header *DataLogHeader) ([]byte, error) {
 	dataOffset := int64(entry.Offset) + 4
 	dataEndOffset := dataOffset + int64(entry.Size)
 
@@ -2767,100 +2743,64 @@ func (r *sliceReader) readBlockData(blockNum uint32) ([]byte, error) {
 
 func (r *sliceReader) binarySearchGlob(glob uint64) (uint32, error) {
 	r.mu.RLock()
-
-	startBlock := r.header.StartBlock
-	numBlocks := uint32(len(r.blockIndex))
-
-	if startBlock == 0 {
-		startBlock = r.minBlock
-	}
-
-	idx := sort.Search(int(numBlocks), func(i int) bool {
-		blockNum := startBlock + uint32(i)
-		entry, exists := r.blockIndex[blockNum]
-		if !exists {
-			return true
-		}
-		return entry.GlobMax >= glob
-	})
-
-	if idx < int(numBlocks) {
-		blockNum := startBlock + uint32(idx)
-		entry, exists := r.blockIndex[blockNum]
-		if exists && glob >= entry.GlobMin && glob <= entry.GlobMax {
-			r.mu.RUnlock()
-			return blockNum, nil
-		}
-	}
-
-	for blockNum, entry := range r.blockIndex {
-		if glob >= entry.GlobMin && glob <= entry.GlobMax {
-			logger.Printf("warning", "Glob %d found via linear search in block %d (binary search failed, startBlock=%d, minBlock=%d)",
-				glob, blockNum, r.header.StartBlock, r.minBlock)
-			r.mu.RUnlock()
-			return blockNum, nil
-		}
-	}
-
-	oldBlockCount := len(r.blockIndex)
+	searched := r.index
+	blockNum, found, err := r.searchGlobLocked(glob)
 	r.mu.RUnlock()
+	if err == nil && found {
+		return blockNum, nil
+	}
 
 	r.mu.Lock()
-	if len(r.blockIndex) == oldBlockCount {
-		freshIdx, err := r.loadBlockIndexLocked()
-		if err != nil {
-			r.mu.Unlock()
+	defer r.mu.Unlock()
+	if r.index == searched {
+		if err := r.reloadIndexLocked(); err != nil {
 			return 0, fmt.Errorf("glob %d not found in slice %d (reload failed: %v)", glob, r.sliceNum, err)
 		}
+	}
+	blockNum, found, err = r.searchGlobLocked(glob)
+	if err != nil {
+		return 0, fmt.Errorf("glob %d not found in slice %d: %w", glob, r.sliceNum, err)
+	}
+	if !found {
+		return 0, fmt.Errorf("glob %d not found in slice %d after reload", glob, r.sliceNum)
+	}
+	return blockNum, nil
+}
 
-		if len(freshIdx) > oldBlockCount {
-			logger.Printf("debug", "Reloaded slice %d blockIndex: %d → %d blocks (looking for glob %d)",
-				r.sliceNum, oldBlockCount, len(freshIdx), glob)
-			r.blockIndex = freshIdx
+func (r *sliceReader) searchGlobLocked(glob uint64) (uint32, bool, error) {
+	entries, err := r.index.all()
+	if err != nil {
+		return 0, false, err
+	}
 
-			for blockNum := range freshIdx {
-				if r.minBlock == 0 || blockNum < r.minBlock {
-					r.minBlock = blockNum
-				}
+	startBlock := r.header.StartBlock
+	if startBlock == 0 {
+		for blockNum := range entries {
+			if startBlock == 0 || blockNum < startBlock {
+				startBlock = blockNum
 			}
 		}
 	}
 
-	startBlock = r.header.StartBlock
-	numBlocks = uint32(len(r.blockIndex))
-	if startBlock == 0 {
-		startBlock = r.minBlock
-	}
-
-	idx = sort.Search(int(numBlocks), func(i int) bool {
-		blockNum := startBlock + uint32(i)
-		entry, exists := r.blockIndex[blockNum]
-		if !exists {
-			return true
-		}
-		return entry.GlobMax >= glob
+	i := sort.Search(len(entries), func(i int) bool {
+		entry, exists := entries[startBlock+uint32(i)]
+		return !exists || entry.GlobMax >= glob
 	})
-
-	if idx < int(numBlocks) {
-		blockNum := startBlock + uint32(idx)
-		entry, exists := r.blockIndex[blockNum]
-		if exists && glob >= entry.GlobMin && glob <= entry.GlobMax {
-			r.mu.Unlock()
-			return blockNum, nil
+	if i < len(entries) {
+		blockNum := startBlock + uint32(i)
+		if entry, exists := entries[blockNum]; exists && glob >= entry.GlobMin && glob <= entry.GlobMax {
+			return blockNum, true, nil
 		}
 	}
 
-	for blockNum, entry := range r.blockIndex {
+	for blockNum, entry := range entries {
 		if glob >= entry.GlobMin && glob <= entry.GlobMax {
-			logger.Printf("warning", "Glob %d found via linear search after reload in block %d", glob, blockNum)
-			r.mu.Unlock()
-			return blockNum, nil
+			logger.Printf("warning", "Glob %d found via linear search in block %d (binary search failed, startBlock=%d)",
+				glob, blockNum, startBlock)
+			return blockNum, true, nil
 		}
 	}
-
-	r.mu.Unlock()
-	return 0, fmt.Errorf("glob %d not found in slice %d (binary search on %d blocks after reload)",
-		glob, r.sliceNum, len(r.blockIndex))
+	return 0, false, nil
 }
 
 func (sr *SliceReader) GetNotificationsWithActionMetadata(blockNum uint32) (map[uint64][]uint64, []ActionMetadata, string, string, error) {
@@ -3317,7 +3257,7 @@ func (sr *SliceReader) GetRawBlockBatchFiltered(startBlock, endBlock uint32, fil
 				continue
 			}
 			batchSliceReaders[sliceNum] = reader
-			logger.Printf("debug", "Pre-loaded non-finalized slice %d with %d blocks", sliceNum, len(reader.blockIndex))
+			logger.Printf("debug", "Pre-loaded non-finalized slice %d", sliceNum)
 		}
 	}
 

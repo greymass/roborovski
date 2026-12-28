@@ -109,39 +109,7 @@ func loadBlockIndexSimple(path string) (map[uint32]blockIndexEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	if len(data) < 4 {
-		return nil, fmt.Errorf("block index too small")
-	}
-
-	const entrySize = 32
-	actualCount := uint32((len(data) - 4) / entrySize)
-
-	index := make(map[uint32]blockIndexEntry, actualCount)
-
-	offset := 4
-	for i := uint32(0); i < actualCount; i++ {
-		if offset+entrySize > len(data) {
-			break
-		}
-
-		blockNum := binary.LittleEndian.Uint32(data[offset : offset+4])
-		fileOffset := binary.LittleEndian.Uint64(data[offset+4 : offset+12])
-		size := binary.LittleEndian.Uint32(data[offset+12 : offset+16])
-		globMin := binary.LittleEndian.Uint64(data[offset+16 : offset+24])
-		globMax := binary.LittleEndian.Uint64(data[offset+24 : offset+32])
-
-		index[blockNum] = blockIndexEntry{
-			Offset:  fileOffset,
-			Size:    size,
-			GlobMin: globMin,
-			GlobMax: globMax,
-		}
-
-		offset += entrySize
-	}
-
-	return index, nil
+	return parseBlockIndex(data)
 }
 
 type trxMeta struct {

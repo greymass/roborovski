@@ -72,7 +72,7 @@ func TestGlobAboveStaleViewRefreshesFirst(t *testing.T) {
 	sr.pinnedSlicesMu.RLock()
 	defer sr.pinnedSlicesMu.RUnlock()
 	for num, r := range sr.pinnedSlices {
-		if len(r.blockIndex) == 0 {
+		if r.index.isEmpty() {
 			t.Fatalf("slice %d pinned with an empty index", num)
 		}
 	}
@@ -89,7 +89,7 @@ func TestGlobAbovePublishedHeadIsBeyondHead(t *testing.T) {
 	sr.pinnedSlicesMu.RLock()
 	defer sr.pinnedSlicesMu.RUnlock()
 	if r, ok := sr.pinnedSlices[1]; ok {
-		t.Fatalf("slice 1 pinned under head 5000 with %d index entries", len(r.blockIndex))
+		t.Fatalf("slice 1 pinned under head 5000 (empty index: %v)", r.index.isEmpty())
 	}
 }
 
