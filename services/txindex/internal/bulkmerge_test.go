@@ -90,6 +90,7 @@ func TestBulkMergeWritesEveryPartition(t *testing.T) {
 		runs [][]WALEntry
 	}{
 		{"spread", randomRuns(rng, 5, 400, nil)},
+		{"large", randomRuns(rng, 2, 300_000, func(p *[5]byte) { p[0] &= 0x81 })},
 		{"collisions", randomRuns(rng, 7, 20000, func(p *[5]byte) {
 			p[0] = []byte{0x00, 0x42, 0xff}[p[0]%3]
 			p[1] &= 0x83
@@ -140,7 +141,7 @@ func TestBulkMergeRefusesDamagedRun(t *testing.T) {
 		damage func([]byte) []byte
 	}{
 		{"cut entry", func(b []byte) []byte { return b[:len(b)-4] }},
-		{"unsorted", func(b []byte) []byte { return append(b, make([]byte, WALEntrySize)...) }},
+		{"out of partition order", func(b []byte) []byte { return append(b, make([]byte, WALEntrySize)...) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runs := randomRuns(rand.New(rand.NewSource(1)), 2, 1000, nil)

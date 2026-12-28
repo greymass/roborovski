@@ -191,15 +191,3 @@ func ComparePrefix3(a, b [3]byte) int {
 	}
 	return 0
 }
-
-func ComparePrefix5(a, b [5]byte) int {
-	for i := 0; i < 5; i++ {
-		if a[i] < b[i] {
-			return -1
-		}
-		if a[i] > b[i] {
-			return 1
-		}
-	}
-	return 0
-}

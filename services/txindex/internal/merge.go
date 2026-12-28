@@ -121,7 +121,7 @@ func (m *Merger) Run(workers int) error {
 		return err
 	}
 	if merged := m.entries.Load(); merged != m.totalEntries {
-		return fmt.Errorf("merged %d of %d entries: a run file is not sorted", merged, m.totalEntries)
+		return fmt.Errorf("merged %d of %d entries: a run file is not in partition order", merged, m.totalEntries)
 	}
 	return nil
 }

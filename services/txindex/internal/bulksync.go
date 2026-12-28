@@ -1,14 +1,12 @@
 package internal
 
 import (
-	"bufio"
 	"context"
 	"encoding/binary"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,6 +29,7 @@ type BulkIndexer struct {
 
 	activeBuffer   []WALEntry
 	flushBuffer    []WALEntry
+	runBuffer      []byte
 	activeBuffNum  int
 	flushBuffNum   int
 	flushLastBlock uint32
@@ -164,10 +163,15 @@ func (b *BulkIndexer) doFlush(buffer []WALEntry) error {
 	}
 
 	b.flushMu.Lock()
-	b.flushPhase = "sorting"
+	b.flushPhase = "grouping"
 	b.flushMu.Unlock()
 
-	parallelSortWALEntries(buffer)
+	runBytes := len(buffer) * WALEntrySize
+	if cap(b.runBuffer) < runBytes {
+		b.runBuffer = make([]byte, runBytes)
+	}
+	b.runBuffer = b.runBuffer[:runBytes]
+	encodeByPartition(buffer, b.runBuffer)
 
 	b.flushMu.Lock()
 	b.flushPhase = "writing"
@@ -179,19 +183,9 @@ func (b *BulkIndexer) doFlush(buffer []WALEntry) error {
 		return fmt.Errorf("create run file: %w", err)
 	}
 
-	w := bufio.NewWriterSize(f, 4*1024*1024)
-	var entryBuf [WALEntrySize]byte
-	for i := range buffer {
-		copy(entryBuf[0:5], buffer[i].Prefix5[:])
-		binary.LittleEndian.PutUint32(entryBuf[5:9], buffer[i].BlockNum)
-		if _, err := w.Write(entryBuf[:]); err != nil {
-			f.Close()
-			return fmt.Errorf("write entry: %w", err)
-		}
-	}
-	if err := w.Flush(); err != nil {
+	if _, err := f.Write(b.runBuffer); err != nil {
 		f.Close()
-		return fmt.Errorf("flush buffer: %w", err)
+		return fmt.Errorf("write run: %w", err)
 	}
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("close run: %w", err)
@@ -531,7 +525,7 @@ func (b *BulkIndexer) Finalize() error {
 		runPaths[i] = filepath.Join(b.tempDir, fmt.Sprintf("run_%06d.tmp", i))
 	}
 
-	b.activeBuffer, b.flushBuffer = nil, nil
+	b.activeBuffer, b.flushBuffer, b.runBuffer = nil, nil, nil
 
 	merger, err := NewMerger(b.idx.basePath, runPaths)
 	if err != nil {
@@ -578,86 +572,44 @@ func (b *BulkIndexer) Finalize() error {
 	return nil
 }
 
-func parallelSortWALEntries(data []WALEntry) {
-	n := len(data)
-	if n < 100000 {
-		slices.SortFunc(data, func(a, b WALEntry) int {
-			return ComparePrefix5(a.Prefix5, b.Prefix5)
-		})
-		return
+// encodeByPartition writes data to out as run entries grouped by partition, in partition order.
+func encodeByPartition(data []WALEntry, out []byte) {
+	workers := min(runtime.NumCPU(), 16)
+	chunkSize := (len(data) + workers - 1) / workers
+	offsets := make([][65536]int, workers)
+	chunk := func(w int) []WALEntry {
+		return data[min(w*chunkSize, len(data)):min((w+1)*chunkSize, len(data))]
 	}
 
-	numCPU := runtime.NumCPU()
-	if numCPU > 16 {
-		numCPU = 16
-	}
-
-	chunkSize := (n + numCPU - 1) / numCPU
 	var wg sync.WaitGroup
-
-	for i := 0; i < numCPU; i++ {
-		start := i * chunkSize
-		end := start + chunkSize
-		if end > n {
-			end = n
-		}
-		if start >= end {
-			break
-		}
-
-		wg.Add(1)
-		go func(chunk []WALEntry) {
-			defer wg.Done()
-			slices.SortFunc(chunk, func(a, b WALEntry) int {
-				return ComparePrefix5(a.Prefix5, b.Prefix5)
-			})
-		}(data[start:end])
+	for w := range workers {
+		wg.Go(func() {
+			counts := &offsets[w]
+			for _, e := range chunk(w) {
+				counts[Prefix5ToPartitionID(e.Prefix5)]++
+			}
+		})
 	}
 	wg.Wait()
 
-	mergeChunks(data, chunkSize, numCPU)
-}
-
-func mergeChunks(data []WALEntry, chunkSize, numChunks int) {
-	n := len(data)
-	temp := make([]WALEntry, n)
-
-	for size := chunkSize; size < n; size *= 2 {
-		for left := 0; left < n; left += 2 * size {
-			mid := left + size
-			right := left + 2*size
-			if mid > n {
-				mid = n
-			}
-			if right > n {
-				right = n
-			}
-			mergeInto(data[left:mid], data[mid:right], temp[left:right])
+	next := 0
+	for id := range 65536 {
+		for w := range workers {
+			next, offsets[w][id] = next+offsets[w][id]*WALEntrySize, next
 		}
-		copy(data, temp)
 	}
-}
 
-func mergeInto(left, right, dest []WALEntry) {
-	i, j, k := 0, 0, 0
-	for i < len(left) && j < len(right) {
-		if ComparePrefix5(left[i].Prefix5, right[j].Prefix5) <= 0 {
-			dest[k] = left[i]
-			i++
-		} else {
-			dest[k] = right[j]
-			j++
-		}
-		k++
+	for w := range workers {
+		wg.Go(func() {
+			offs := &offsets[w]
+			for _, e := range chunk(w) {
+				id := Prefix5ToPartitionID(e.Prefix5)
+				dst := out[offs[id]:][:WALEntrySize]
+				offs[id] += WALEntrySize
+				copy(dst, e.Prefix5[:])
+				binary.LittleEndian.PutUint32(dst[5:], e.BlockNum)
+			}
+		})
 	}
-	for i < len(left) {
-		dest[k] = left[i]
-		i++
-		k++
-	}
-	for j < len(right) {
-		dest[k] = right[j]
-		j++
-		k++
-	}
+	wg.Wait()
 }
