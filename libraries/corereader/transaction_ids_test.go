@@ -1,8 +1,12 @@
 package corereader
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/greymass/roborovski/libraries/compression"
 )
 
 func TestTransactionIDsIncludeOnblock(t *testing.T) {
@@ -25,5 +29,116 @@ func TestTransactionIDsIncludeOnblock(t *testing.T) {
 	}
 	if !slices.Contains(ids, actions[0].TrxID) {
 		t.Fatalf("onblock transaction %s missing from %v", actions[0].TrxID, ids)
+	}
+}
+
+func batchOf(first, last uint32, blocks map[uint32][]byte) *SliceBatch {
+	sb := &SliceBatch{sliceStart: first, sliceEnd: last, mmapData: []byte{}, index: map[uint32]blockIndexEntry{}}
+	for num, data := range blocks {
+		sb.index[num] = blockIndexEntry{Offset: uint64(len(sb.mmapData)), Size: uint32(len(data))}
+		sb.mmapData = append(sb.mmapData, 0, 0, 0, 0)
+		sb.mmapData = append(sb.mmapData, data...)
+	}
+	return sb
+}
+
+func TestExtractTransactionIDsOnlyNamesUnreadableBlock(t *testing.T) {
+	ids := make([][32]byte, 3)
+	whole := createBlockDataWithTxIDs(6, 4, ids)
+	compressed, err := compression.ZstdCompressLevel(nil, createBlockDataWithTxIDs(6, 4, make([][32]byte, 9000)), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hugeCount := append(slices.Clone(whole[:49]), 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01)
+
+	tests := map[string]struct {
+		data   []byte
+		change func(*SliceBatch)
+	}{
+		"list cut short":       {data: whole[:len(whole)-1]},
+		"count past the data":  {data: hugeCount},
+		"no transaction count": {data: whole[:49]},
+		"short header":         {data: whole[:47]},
+		"empty":                {data: []byte{}},
+		"does not decompress":  {data: compressed[:len(compressed)-5]},
+		"no index entry":       {data: whole, change: func(sb *SliceBatch) { delete(sb.index, 6) }},
+		"entry past the data": {data: whole, change: func(sb *SliceBatch) {
+			sb.index[6] = blockIndexEntry{Offset: uint64(len(sb.mmapData)) - 10, Size: 100}
+		}},
+		"entry offset overflows": {data: whole, change: func(sb *SliceBatch) {
+			sb.index[6] = blockIndexEntry{Offset: ^uint64(0) - 10, Size: 100}
+		}},
+		"open slice, list cut short": {change: func(sb *SliceBatch) {
+			sb.preExtractedBlocks = map[uint32][]byte{5: whole, 6: whole[:len(whole)-1], 7: whole}
+		}},
+		"open slice, no block": {change: func(sb *SliceBatch) {
+			sb.preExtractedBlocks = map[uint32][]byte{5: whole, 7: whole}
+		}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			sb := batchOf(5, 7, map[uint32][]byte{5: whole, 6: tc.data, 7: whole})
+			if tc.change != nil {
+				tc.change(sb)
+			}
+			got, err := sb.ExtractTransactionIDsOnly(2)
+			if err == nil || !strings.Contains(err.Error(), "block 6") {
+				t.Fatalf("error = %v, want one that names block 6", err)
+			}
+			if got != nil {
+				t.Fatalf("returned IDs of %d blocks with the error", len(got))
+			}
+		})
+	}
+}
+
+func TestExtractTransactionIDsOnlyReadsEveryBlock(t *testing.T) {
+	for _, count := range []int{0, 1, 10000, 10001, 20000} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			ids := make([][32]byte, count)
+			for i := range ids {
+				ids[i] = [32]byte{byte(i), byte(i >> 8), byte(i >> 16), 1}
+			}
+			data := createBlockDataWithTxIDs(2, 4, ids)
+			compressed, err := compression.ZstdCompressLevel(nil, data, 3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := batchOf(2, 3, map[uint32][]byte{2: data, 3: compressed}).ExtractTransactionIDsOnly(2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for num := uint32(2); num <= 3; num++ {
+				if found, ok := got[num]; !ok || !slices.Equal(found, ids) {
+					t.Fatalf("block %d: %d IDs, want %d", num, len(found), count)
+				}
+			}
+		})
+	}
+}
+
+func TestExtractTransactionIDsOnlySkipsOnlyBlockOne(t *testing.T) {
+	reader, err := NewSliceReader("testdata/slices")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	for start := uint32(1); start < 30000; start += 10000 {
+		batch, err := reader.GetSliceBatch(start, start+9999)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := batch.ExtractTransactionIDsOnly(4)
+		batch.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 10000
+		if start == 1 {
+			want = 9999
+		}
+		if len(got) != want {
+			t.Fatalf("slice at %d: %d blocks, want %d", start, len(got), want)
+		}
 	}
 }

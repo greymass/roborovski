@@ -2,7 +2,12 @@ package internal
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -111,5 +116,47 @@ func TestBulkCancelKeepsProgress(t *testing.T) {
 	}
 	if got := idx.LastIndexedBlock(); got != 1234 {
 		t.Fatalf("progress after interrupt: %d", got)
+	}
+}
+
+func TestBulkScanStopsAtUnindexedBlock(t *testing.T) {
+	const fixture = "../../../libraries/corereader/testdata/slices"
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(fixture)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "history_0000010001-0000020000", "blocks.index")
+	index, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const header, entry, missing = 4, 32, 15000
+	at := header + (missing-10001)*entry
+	if got := binary.LittleEndian.Uint32(index[at:]); got != missing {
+		t.Fatalf("entry for block %d, want %d", got, missing)
+	}
+	index = slices.Delete(index, at, at+entry)
+	binary.LittleEndian.PutUint32(index, uint32(len(index)-header)/entry)
+	if err := os.WriteFile(path, index, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	history, err := corereader.Open(dir, corereader.DefaultOpenConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer history.Close()
+	idx, err := NewTrxIndex(t.TempDir(), history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idx.Close()
+	bulk := NewBulkIndexer(idx, history, &Config{Workers: 2, BulkBufferMB: 1})
+	err = bulk.ProcessRange(t.Context(), 2, 30000)
+	if err == nil || !strings.Contains(err.Error(), "block 15000") {
+		t.Fatalf("bulk error = %v, want one that names block 15000", err)
+	}
+	if got := idx.LastIndexedBlock(); got >= 10001 {
+		t.Fatalf("advanced to %d across the unindexed block", got)
 	}
 }

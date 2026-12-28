@@ -3559,104 +3559,89 @@ type TransactionIDsResult struct {
 	TrxIDs   []string
 }
 
-// ExtractTransactionIDsOnly extracts transaction IDs from all blocks in the batch.
-// Processes blocks directly from mmap without bulk copying to minimize memory usage.
-// Returns map of blockNum -> raw 32-byte transaction IDs.
+// ExtractTransactionIDsOnly returns the raw transaction IDs of every block in the batch, or an error naming a block it cannot read.
 func (sb *SliceBatch) ExtractTransactionIDsOnly(numWorkers int) (map[uint32][][32]byte, error) {
-	if sb.preExtractedBlocks != nil {
-		results := make(map[uint32][][32]byte, len(sb.preExtractedBlocks))
-		for blockNum, data := range sb.preExtractedBlocks {
-			results[blockNum] = ExtractTransactionIDsRaw(data)
-		}
-		return results, nil
-	}
-
-	if sb.mmapData == nil {
+	if sb.preExtractedBlocks == nil && sb.mmapData == nil {
 		return nil, fmt.Errorf("no data available")
 	}
 
-	if numWorkers < 1 {
-		numWorkers = 1
-	}
+	results := make(map[uint32][][32]byte, sb.BlockCount())
+	var firstErr error
+	var mu sync.Mutex
 
-	type blockWork struct {
-		blockNum uint32
-		offset   uint64
-		size     uint32
-	}
-
-	blocks := make([]blockWork, 0, sb.sliceEnd-sb.sliceStart+1)
-	for blockNum := sb.sliceStart; blockNum <= sb.sliceEnd; blockNum++ {
-		entry, found := sb.index[blockNum]
-		if !found {
-			continue
-		}
-
-		offset := entry.Offset + 4
-		size := entry.Size
-
-		if offset+uint64(size) > uint64(len(sb.mmapData)) {
-			continue
-		}
-
-		blocks = append(blocks, blockWork{
-			blockNum: blockNum,
-			offset:   offset,
-			size:     size,
-		})
-	}
-
-	results := make(map[uint32][][32]byte, len(blocks))
-	var resultsMu sync.Mutex
-
-	workChan := make(chan blockWork, numWorkers*2)
+	workChan := make(chan uint32, max(numWorkers, 1)*2)
 	var wg sync.WaitGroup
 
-	mmapData := sb.mmapData
-
-	for i := 0; i < numWorkers; i++ {
+	for range max(numWorkers, 1) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			decompBuf := make([]byte, 300*1024)
 
-			for block := range workChan {
-				rawData := mmapData[block.offset : block.offset+uint64(block.size)]
-
-				var trxIDs [][32]byte
-
-				if len(rawData) >= 4 && binary.LittleEndian.Uint32(rawData[0:4]) == 0xFD2FB528 {
-					n, err := compression.ZstdDecompressInto(decompBuf, rawData)
-					if err != nil {
-						if compression.ZstdIsDstSizeTooSmallError(err) {
-							decompressed, err2 := compression.ZstdDecompress(nil, rawData)
-							if err2 == nil {
-								trxIDs = extractTransactionIDsFromBytes(decompressed)
-							}
-						}
-					} else {
-						trxIDs = extractTransactionIDsFromBytes(decompBuf[:n])
-					}
-				} else {
-					trxIDs = extractTransactionIDsFromBytes(rawData)
+			for blockNum := range workChan {
+				trxIDs, err := sb.blockTransactionIDs(blockNum, decompBuf)
+				mu.Lock()
+				if err == nil {
+					results[blockNum] = trxIDs
+				} else if firstErr == nil {
+					firstErr = fmt.Errorf("transaction IDs of block %d: %w", blockNum, err)
 				}
-
-				if trxIDs != nil {
-					resultsMu.Lock()
-					results[block.blockNum] = trxIDs
-					resultsMu.Unlock()
-				}
+				mu.Unlock()
 			}
 		}()
 	}
 
-	for _, block := range blocks {
-		workChan <- block
+	for blockNum := sb.sliceStart; blockNum <= sb.sliceEnd; blockNum++ {
+		// Block 1 is the genesis block, which nodeos never traces.
+		if blockNum == 1 && !sb.holds(1) {
+			continue
+		}
+		workChan <- blockNum
 	}
 	close(workChan)
 	wg.Wait()
 
+	if firstErr != nil {
+		return nil, firstErr
+	}
 	return results, nil
+}
+
+func (sb *SliceBatch) holds(blockNum uint32) bool {
+	if sb.preExtractedBlocks != nil {
+		_, found := sb.preExtractedBlocks[blockNum]
+		return found
+	}
+	_, found := sb.index[blockNum]
+	return found
+}
+
+func (sb *SliceBatch) blockTransactionIDs(blockNum uint32, decompBuf []byte) ([][32]byte, error) {
+	if !sb.holds(blockNum) {
+		return nil, errors.New("block is not in the slice")
+	}
+	if sb.preExtractedBlocks != nil {
+		return extractTransactionIDsFromBytes(sb.preExtractedBlocks[blockNum])
+	}
+
+	entry := sb.index[blockNum]
+	size := uint64(len(sb.mmapData))
+	if entry.Offset > size || uint64(entry.Size)+4 > size-entry.Offset {
+		return nil, fmt.Errorf("index entry (offset %d, size %d) ends past the slice's %d bytes", entry.Offset, entry.Size, size)
+	}
+	data := sb.mmapData[entry.Offset+4:][:entry.Size]
+
+	if len(data) >= 4 && binary.LittleEndian.Uint32(data) == 0xFD2FB528 {
+		n, err := compression.ZstdDecompressInto(decompBuf, data)
+		if err == nil {
+			data = decompBuf[:n]
+		} else if !compression.ZstdIsDstSizeTooSmallError(err) {
+			return nil, fmt.Errorf("decompress: %w", err)
+		} else if data, err = compression.ZstdDecompress(nil, data); err != nil {
+			return nil, fmt.Errorf("decompress: %w", err)
+		}
+	}
+	return extractTransactionIDsFromBytes(data)
 }
 
 // BlockCount returns the number of blocks in this batch.

@@ -406,7 +406,10 @@ func TestExtractTransactionIDsFromBytes_Valid(t *testing.T) {
 
 	blockData := createBlockDataWithTxIDs(12345, 5, []([32]byte){txID1, txID2})
 
-	result := extractTransactionIDsFromBytes(blockData)
+	result, err := extractTransactionIDsFromBytes(blockData)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if result == nil {
 		t.Fatal("Expected non-nil result")
 	}
@@ -427,7 +430,10 @@ func TestExtractTransactionIDsFromBytes_Valid(t *testing.T) {
 func TestExtractTransactionIDsFromBytes_ZeroTransactions(t *testing.T) {
 	blockData := createBlockDataWithTxIDs(100, 10, nil)
 
-	result := extractTransactionIDsFromBytes(blockData)
+	result, err := extractTransactionIDsFromBytes(blockData)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if result == nil {
 		t.Fatal("Expected non-nil result for zero transactions")
 	}
@@ -439,18 +445,18 @@ func TestExtractTransactionIDsFromBytes_ZeroTransactions(t *testing.T) {
 // TestExtractTransactionIDsFromBytes_TooShort tests data shorter than header
 func TestExtractTransactionIDsFromBytes_TooShort(t *testing.T) {
 	shortData := make([]byte, 47) // Less than 48 byte header
-	result := extractTransactionIDsFromBytes(shortData)
-	if result != nil {
-		t.Error("Expected nil for data shorter than header")
+	result, err := extractTransactionIDsFromBytes(shortData)
+	if result != nil || err == nil {
+		t.Error("Expected an error for data shorter than header")
 	}
 }
 
 // TestExtractTransactionIDsFromBytes_ExactHeader tests exactly header length (no varints)
 func TestExtractTransactionIDsFromBytes_ExactHeader(t *testing.T) {
 	headerOnly := make([]byte, 48)
-	result := extractTransactionIDsFromBytes(headerOnly)
-	if result != nil {
-		t.Error("Expected nil when no varint data present")
+	result, err := extractTransactionIDsFromBytes(headerOnly)
+	if result != nil || err == nil {
+		t.Error("Expected an error when no varint data present")
 	}
 }
 
@@ -462,9 +468,9 @@ func TestExtractTransactionIDsFromBytes_InvalidGlobVarint(t *testing.T) {
 	for i := 48; i < 58; i++ {
 		data[i] = 0x80
 	}
-	result := extractTransactionIDsFromBytes(data)
-	if result != nil {
-		t.Error("Expected nil for invalid glob varint")
+	result, err := extractTransactionIDsFromBytes(data)
+	if result != nil || err == nil {
+		t.Error("Expected an error for invalid glob varint")
 	}
 }
 
@@ -475,13 +481,13 @@ func TestExtractTransactionIDsFromBytes_TruncatedTxData(t *testing.T) {
 	data[48] = 10                   // glob count = 10
 	data[49] = 5                    // claims 5 transactions
 
-	result := extractTransactionIDsFromBytes(data)
-	if result != nil {
-		t.Error("Expected nil when tx data is truncated")
+	result, err := extractTransactionIDsFromBytes(data)
+	if result != nil || err == nil {
+		t.Error("Expected an error when tx data is truncated")
 	}
 }
 
-// TestExtractTransactionIDsFromBytes_TooManyTransactions tests sanity check for tx count > 10000
+// TestExtractTransactionIDsFromBytes_TooManyTransactions tests a count far past the data
 func TestExtractTransactionIDsFromBytes_TooManyTransactions(t *testing.T) {
 	// Create block claiming 10001 transactions
 	data := make([]byte, 48+1+3) // header + glob varint + tx varint (needs 3 bytes for 10001)
@@ -490,9 +496,9 @@ func TestExtractTransactionIDsFromBytes_TooManyTransactions(t *testing.T) {
 	data[49] = 0x91 // 10001 & 0x7F | 0x80
 	data[50] = 0x4E // (10001 >> 7) & 0x7F
 
-	result := extractTransactionIDsFromBytes(data)
-	if result != nil {
-		t.Error("Expected nil for tx count > 10000")
+	result, err := extractTransactionIDsFromBytes(data)
+	if result != nil || err == nil {
+		t.Error("Expected an error for 10001 transactions without data")
 	}
 }
 
@@ -612,7 +618,10 @@ func TestExtractTransactionIDsFromBytes_ManyTransactions(t *testing.T) {
 
 	blockData := createBlockDataWithTxIDs(999, 50, txIDs)
 
-	result := extractTransactionIDsFromBytes(blockData)
+	result, err := extractTransactionIDsFromBytes(blockData)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(result) != 100 {
 		t.Fatalf("Expected 100 tx IDs, got %d", len(result))
 	}

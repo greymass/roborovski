@@ -607,48 +607,41 @@ func ExtractTransactionIDsFromRaw(rawData []byte) [][32]byte {
 		blockData = rawData
 	}
 
-	return extractTransactionIDsFromBytes(blockData)
+	trxIDs, _ := extractTransactionIDsFromBytes(blockData)
+	return trxIDs
 }
 
 // extractTransactionIDsFromBytes extracts transaction IDs from decompressed block bytes.
 // This is a minimal parser that only reads the header and transaction IDs.
 // Returns raw 32-byte transaction IDs (not hex encoded) for efficiency.
-func extractTransactionIDsFromBytes(data []byte) [][32]byte {
-	if len(data) < 48 {
-		return nil
-	}
-
+func extractTransactionIDsFromBytes(data []byte) ([][32]byte, error) {
 	pos := 48
-
-	if pos >= len(data) {
-		return nil
+	if len(data) < pos {
+		return nil, fmt.Errorf("block data ends inside its header (%d bytes)", len(data))
 	}
 	_, varintLen := binary.Uvarint(data[pos:])
 	if varintLen <= 0 {
-		return nil
+		return nil, errors.New("unreadable action count")
 	}
 	pos += varintLen
 
-	if pos >= len(data) {
-		return nil
-	}
 	txLen, varintLen := binary.Uvarint(data[pos:])
 	if varintLen <= 0 {
-		return nil
+		return nil, errors.New("unreadable transaction count")
 	}
 	pos += varintLen
 
-	if txLen > 10000 || pos+int(txLen)*32 > len(data) {
-		return nil
+	if held := uint64(len(data)-pos) / 32; txLen > held {
+		return nil, fmt.Errorf("block lists %d transactions but its data holds %d", txLen, held)
 	}
 
 	trxIDs := make([][32]byte, txLen)
-	for i := uint64(0); i < txLen; i++ {
+	for i := range trxIDs {
 		copy(trxIDs[i][:], data[pos:pos+32])
 		pos += 32
 	}
 
-	return trxIDs
+	return trxIDs, nil
 }
 
 func reader2BlockTrxIDsOnly(buff *bytes.Reader) *blockData {
