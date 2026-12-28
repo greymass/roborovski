@@ -94,6 +94,10 @@ func traceStartError(conf *tracereader.Config, block uint32) error {
 	if err != nil {
 		return nil
 	}
+	if l.Lowest > block && block <= 2 {
+		return fmt.Errorf("trace files in %s start at block %d, but a new store starts from genesis at block 2; start the trace_api nodeos from the chain's genesis.json with an empty data directory",
+			conf.Dir, l.Lowest)
+	}
 	if l.Lowest > block {
 		return fmt.Errorf("trace files in %s start at block %d, above block %d where coreindex resumes, so they will never hold it; start the trace_api nodeos from a snapshot at or below block %d, or return to plugin mode",
 			conf.Dir, l.Lowest, block, block-1)

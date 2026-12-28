@@ -21,9 +21,9 @@ func TestFollowerRefusesWriterFlags(t *testing.T) {
 	if got := refusedFollowerFlags(cfg); len(got) != 0 {
 		t.Fatalf("defaults refused: %v", got)
 	}
-	cfg = &Config{Replay: true, RepairSlice: 3, RebuildABIs: true, StartBlock: 5, TraceCleanupMode: "delete", SliceDownloadURL: "http://x"}
+	cfg = &Config{Replay: true, RepairSlice: 3, RebuildABIs: true, TraceCleanupMode: "delete", SliceDownloadURL: "http://x"}
 	got := strings.Join(refusedFollowerFlags(cfg), " ")
-	for _, flag := range []string{"--replay", "--repair-slice", "--rebuild-abis", "--start-block", "--trace-cleanup-mode", "--slice-download-url"} {
+	for _, flag := range []string{"--replay", "--repair-slice", "--rebuild-abis", "--trace-cleanup-mode", "--slice-download-url"} {
 		if !strings.Contains(got, flag) {
 			t.Errorf("%s not refused (refused: %s)", flag, got)
 		}

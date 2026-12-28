@@ -44,6 +44,36 @@ func TestTraceStartErrorWhenFilesStartAboveResume(t *testing.T) {
 	}
 }
 
+func TestTraceStartErrorSendsNewStoreToGenesis(t *testing.T) {
+	dir := t.TempDir()
+	writeTraceIndex(t, dir, 304830000, 304840000, 304835318, 304835319)
+	err := traceStartError(&tracereader.Config{Stride: 10000, Dir: dir}, 2)
+	if err == nil {
+		t.Fatal("no error for a new store whose trace files start above block 2")
+	}
+	for _, want := range []string{dir, "304835318", "starts from genesis", "genesis.json"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not name %s", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "snapshot") {
+		t.Errorf("error %q sends a new store to a snapshot", err)
+	}
+}
+
+func TestConfigRefusesStartBlock(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if _, err := loadConfig([]string{"--start-block=304835318"}); err == nil {
+		t.Fatal("--start-block accepted; a new store starts from genesis")
+	}
+	if err := os.WriteFile("config.ini", []byte("start-block = 304835318\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadConfig(nil); err == nil {
+		t.Fatal("start-block in config.ini accepted; a new store starts from genesis")
+	}
+}
+
 func TestTraceStartErrorNamesOtherStride(t *testing.T) {
 	dir := t.TempDir()
 	writeTraceIndex(t, dir, 20000, 30000, 25001)

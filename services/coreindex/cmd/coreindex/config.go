@@ -20,7 +20,6 @@ type Config struct {
 	FlushInterval    int    `name:"flush-interval" default:"500" min:"1" max:"4294967295" help:"Flush state every N blocks"`
 	MaxCachedSlices  int    `name:"max-cached-slices" default:"2" min:"1" help:"Max slices to keep in memory"`
 	LogSliceInterval int    `name:"log-slice-interval" default:"100" min:"0" max:"4294967295" help:"Log slice creation every N slices; 0 turns these lines off"`
-	StartBlock       int    `name:"start-block" default:"0" min:"0" max:"4294967295" help:"Start syncing from this block on an empty store; 0 starts from block 2"`
 	Zstd             bool   `help:"Enable zstd compression"`
 	ZstdLevel        int    `name:"zstd-level" default:"3" min:"1" max:"22" help:"Zstd compression level; release builds (no cgo) use four tiers: 1-2 fastest, 3-5 default, 6-9 better, 10 and above best; cgo builds use all 22 levels"`
 	Verify           bool   `help:"Rebuild all glob indexes and report invalid slices, then exit"`

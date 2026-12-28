@@ -1938,9 +1938,6 @@ func main() {
 	logger.Printf("startup", "Storage: %s (%d blocks per slice, compression: %s)", cfg.Path, appendlog.DefaultBlocksPerSlice, compressionStr)
 	logger.Printf("startup", "Trace source: %s (stride: %d)", traceConfig.Dir, cfg.Stride)
 	logger.Printf("startup", "Sync: %d workers, %d prefetchers, flush every %d blocks", cfg.Workers, cfg.Prefetchers, cfg.FlushInterval)
-	if cfg.StartBlock > 0 {
-		logger.Printf("startup", "Start block: %d (skipping early blocks)", cfg.StartBlock)
-	}
 	logger.Println("startup", "")
 
 	// Data access section - the 3 ways to read data
@@ -2285,8 +2282,6 @@ func main() {
 		currentLIB := store.GetLIB()
 		if currentLIB > 0 {
 			startBlock = currentLIB + 1
-		} else if cfg.StartBlock > 0 {
-			startBlock = uint32(cfg.StartBlock)
 		} else {
 			startBlock = 1
 		}
@@ -2320,16 +2315,9 @@ func main() {
 	logger.Printf("startup", "Trace files contain blocks up to LIB: %d, HEAD: %d", info.Lib, info.Head)
 
 	if myLIB == 0 {
-		startBlock := uint32(cfg.StartBlock)
-		if startBlock > 0 {
-			logger.Printf("sync", "Fresh start from block %d", startBlock)
-			myLIB = startBlock - 1
-			myHead = startBlock - 1
-		} else {
-			logger.Println("sync", "Fresh start from block 2 (trace files start at block 2)")
-			myLIB = 1
-			myHead = 1
-		}
+		logger.Println("sync", "Fresh start from block 2 (trace files start at block 2)")
+		myLIB = 1
+		myHead = 1
 	} else {
 		logger.Printf("sync", "Resuming from block %d (LIB: %d, HEAD: %d)", myLIB+1, myLIB, myHead)
 	}

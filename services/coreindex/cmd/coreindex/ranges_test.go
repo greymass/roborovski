@@ -27,7 +27,6 @@ func TestConfigRefusesOutOfRangeValues(t *testing.T) {
 		{"--zstd-level=23", "invalid value for zstd-level: 23 (must be from 1 to 22)"},
 		{"--gogc=-1", "invalid value for gogc: -1 (must be at least 0)"},
 		{"--log-slice-interval=-1", "invalid value for log-slice-interval: -1"},
-		{"--start-block=-1", "invalid value for start-block: -1"},
 		{"--repair-slice=-2", "invalid value for repair-slice: -2 (must be from -1 to 4294967295)"},
 		{"--reset-after-block=-2", "invalid value for reset-after-block: -2 (must be from -1 to 4294967295)"},
 		{"--log-interval=soon", `invalid value for log-interval: "soon"`},
@@ -44,7 +43,7 @@ func TestConfigRefusesOutOfRangeValues(t *testing.T) {
 
 func TestConfigAcceptsDocumentedZeros(t *testing.T) {
 	t.Chdir(t.TempDir())
-	cfg, err := loadConfig([]string{"--gogc=0", "--log-slice-interval=0", "--start-block=0", "--log-interval=0", "--repair-slice=-1", "--reset-after-block=-1"})
+	cfg, err := loadConfig([]string{"--gogc=0", "--log-slice-interval=0", "--log-interval=0", "--repair-slice=-1", "--reset-after-block=-1"})
 	if err != nil {
 		t.Fatal(err)
 	}

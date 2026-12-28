@@ -36,7 +36,6 @@ func refusedFollowerFlags(cfg *Config) []string {
 	add(cfg.RebuildABIs, "--rebuild-abis")
 	add(cfg.SliceDownloadURL != "", "--slice-download-url")
 	add(cfg.TraceCleanupMode != "", "--trace-cleanup-mode")
-	add(cfg.StartBlock > 0, "--start-block")
 	return refused
 }
 
