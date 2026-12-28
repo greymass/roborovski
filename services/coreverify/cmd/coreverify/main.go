@@ -29,6 +29,7 @@ var defaultCategories = []string{
 }
 
 func main() {
+	internal.Version = Version
 	// Register log categories for column alignment
 	logger.RegisterCategories(logCategories...)
 	for _, arg := range os.Args[1:] {

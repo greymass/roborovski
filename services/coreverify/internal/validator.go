@@ -121,7 +121,7 @@ func (v *Validator) ValidateStorage() (*ValidationReport, error) {
 	startTime := time.Now()
 
 	if !v.outputJSON {
-		logger.Printf("info", "coreverify v1.0.0")
+		logger.Printf("info", "coreverify %s", Version)
 		logger.Printf("info", "Path: %s", v.basePath)
 	}
 
@@ -908,7 +908,7 @@ func (v *Validator) generateReport(results []SliceValidation, duration time.Dura
 	}
 
 	report := &ValidationReport{
-		Version:        "1.0.0",
+		Version:        Version,
 		StoragePath:    v.basePath,
 		ValidationMode: v.getModeName(),
 		Timestamp:      time.Now(),

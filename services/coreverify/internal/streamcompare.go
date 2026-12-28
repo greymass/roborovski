@@ -72,7 +72,7 @@ func (s *StreamComparer) Run(ctx context.Context) (*CompareReport, error) {
 	}
 	c := s.cmp
 	c.report = &CompareReport{
-		Version:        "1.0.0",
+		Version:        Version,
 		Mode:           ModeStreamCompare,
 		StorePath:      s.cfg.StoreAddress,
 		ComparePath:    s.cfg.CompareAddress,

@@ -173,7 +173,7 @@ func NewComparer(cfg CompareConfig) *Comparer {
 func (c *Comparer) Compare() (*CompareReport, error) {
 	startTime := time.Now()
 	c.report = &CompareReport{
-		Version:        "1.0.0",
+		Version:        Version,
 		Mode:           "COMPARE",
 		StorePath:      c.cfg.StorePath,
 		ComparePath:    c.cfg.ComparePath,
