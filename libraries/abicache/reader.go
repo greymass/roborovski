@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"syscall"
 
@@ -27,6 +28,9 @@ type Reader struct {
 	limitLen  uint32
 	limited   bool
 	closed    bool
+
+	contractEntries map[uint64][]uint32 // ascending index positions of each contract's entries, for the first listedLen entries
+	listedLen       int
 
 	parsedABIs   map[int64]*goeosio.Abi
 	parsedABIsMu sync.RWMutex
@@ -143,7 +147,30 @@ func (r *Reader) loadIndex() error {
 		r.indexMmap = indexMmap
 	}
 
+	r.listNewEntries()
 	return nil
+}
+
+// listNewEntries never revisits a position: an open index file only grows, and reopen starts the lists again for another one.
+func (r *Reader) listNewEntries() {
+	if r.contractEntries == nil {
+		r.contractEntries = make(map[uint64][]uint32)
+	}
+	for ; r.listedLen < r.indexLen; r.listedLen++ {
+		entry := r.indexMmap[r.listedLen*indexEntrySize:]
+		contract := binary.LittleEndian.Uint64(entry[4:12])
+		r.contractEntries[contract] = append(r.contractEntries[contract], uint32(r.listedLen))
+	}
+}
+
+// latestEntryBefore returns the contract's highest index position below end.
+func (r *Reader) latestEntryBefore(contract uint64, end int) (int, bool) {
+	positions := r.contractEntries[contract]
+	i := sort.Search(len(positions), func(i int) bool { return int(positions[i]) >= end })
+	if i == 0 {
+		return 0, false
+	}
+	return int(positions[i-1]), true
 }
 
 func (r *Reader) checkIndexGrowth() error {
@@ -167,6 +194,7 @@ func (r *Reader) checkIndexGrowth() error {
 // reopen follows a replaced or shortened index; parsed ABIs are keyed by data offset, which a reset reuses.
 func (r *Reader) reopen() error {
 	r.closeFiles()
+	r.contractEntries, r.listedLen = nil, 0
 	r.parsedABIsMu.Lock()
 	r.parsedABIs = make(map[int64]*goeosio.Abi)
 	r.parsedABIsMu.Unlock()
@@ -213,14 +241,9 @@ func (r *Reader) getWithOffset(contract uint64, atBlock uint32) ([]byte, int64, 
 	}
 
 	dataOffset := int64(-1)
-	for i := left - 1; i >= 0; i-- {
-		entryOffset := i * 20
-		entryContract := binary.LittleEndian.Uint64(r.indexMmap[entryOffset+4 : entryOffset+12])
-
-		if entryContract == contract {
-			dataOffset = int64(binary.LittleEndian.Uint64(r.indexMmap[entryOffset+12 : entryOffset+20]))
-			break
-		}
+	if i, found := r.latestEntryBefore(contract, left); found {
+		entryOffset := i * indexEntrySize
+		dataOffset = int64(binary.LittleEndian.Uint64(r.indexMmap[entryOffset+12 : entryOffset+20]))
 	}
 	r.mu.Unlock()
 
