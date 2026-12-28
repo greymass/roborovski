@@ -1,176 +1,179 @@
 package internal
 
 import (
-	"container/heap"
+	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"sort"
+	"sync"
+	"sync/atomic"
 )
 
-type RunReader struct {
+const (
+	mergeReadMemory  = 1 << 30
+	maxRunReadBuffer = 256 << 10
+)
+
+type runFile struct {
 	file    *os.File
-	buf     []byte
-	pos     int
-	current WALEntry
-	done    bool
+	entries int64
 }
 
-func NewRunReader(path string) (*RunReader, error) {
+func openRun(path string) (*runFile, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open run file: %w", err)
 	}
-
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
 		return nil, fmt.Errorf("stat run file: %w", err)
 	}
-
-	buf := make([]byte, info.Size())
-	if _, err := io.ReadFull(f, buf); err != nil {
+	if info.Size()%WALEntrySize != 0 {
 		f.Close()
-		return nil, fmt.Errorf("read run file: %w", err)
+		return nil, fmt.Errorf("run file %s ends inside an entry: %d bytes", path, info.Size())
 	}
+	return &runFile{file: f, entries: info.Size() / WALEntrySize}, nil
+}
 
-	r := &RunReader{
-		file: f,
-		buf:  buf,
-		pos:  0,
+func (r *runFile) readFrom(firstByte byte, reader *bufio.Reader) error {
+	var readErr error
+	var b [1]byte
+	start := sort.Search(int(r.entries), func(i int) bool {
+		if _, err := r.file.ReadAt(b[:], int64(i)*WALEntrySize); err != nil {
+			readErr = err
+			return true
+		}
+		return b[0] >= firstByte
+	})
+	if readErr != nil {
+		return fmt.Errorf("search run file: %w", readErr)
 	}
-
-	r.advance()
-	return r, nil
-}
-
-func (r *RunReader) advance() {
-	if r.pos >= len(r.buf) {
-		r.done = true
-		return
-	}
-
-	entry, err := DecodeWALEntry(r.buf[r.pos : r.pos+WALEntrySize])
-	if err != nil {
-		r.done = true
-		return
-	}
-
-	r.current = *entry
-	r.pos += WALEntrySize
-}
-
-func (r *RunReader) Current() WALEntry {
-	return r.current
-}
-
-func (r *RunReader) Done() bool {
-	return r.done
-}
-
-func (r *RunReader) Close() error {
-	return r.file.Close()
-}
-
-func (r *RunReader) EntryCount() int {
-	return len(r.buf) / WALEntrySize
-}
-
-type heapEntry struct {
-	entry  WALEntry
-	runIdx int
-}
-
-type mergeHeap []heapEntry
-
-func (h mergeHeap) Len() int { return len(h) }
-
-func (h mergeHeap) Less(i, j int) bool {
-	return ComparePrefix5(h[i].entry.Prefix5, h[j].entry.Prefix5) < 0
-}
-
-func (h mergeHeap) Swap(i, j int) {
-	h[i], h[j] = h[j], h[i]
-}
-
-func (h *mergeHeap) Push(x any) {
-	*h = append(*h, x.(heapEntry))
-}
-
-func (h *mergeHeap) Pop() any {
-	old := *h
-	n := len(old)
-	x := old[n-1]
-	*h = old[0 : n-1]
-	return x
+	offset := int64(start) * WALEntrySize
+	reader.Reset(io.NewSectionReader(r.file, offset, r.entries*WALEntrySize-offset))
+	return nil
 }
 
 type Merger struct {
-	runs         []*RunReader
-	heap         mergeHeap
-	totalEntries int
+	basePath     string
+	runs         []*runFile
+	totalEntries int64
+	entries      atomic.Int64
+	partitions   atomic.Int64
 }
 
-func NewMerger(runPaths []string) (*Merger, error) {
-	m := &Merger{
-		runs: make([]*RunReader, 0, len(runPaths)),
-		heap: make(mergeHeap, 0, len(runPaths)),
-	}
-
+func NewMerger(basePath string, runPaths []string) (*Merger, error) {
+	m := &Merger{basePath: basePath}
 	for i, path := range runPaths {
-		r, err := NewRunReader(path)
+		r, err := openRun(path)
 		if err != nil {
 			m.Close()
 			return nil, fmt.Errorf("open run %d: %w", i, err)
 		}
 		m.runs = append(m.runs, r)
-		m.totalEntries += r.EntryCount()
-
-		if !r.Done() {
-			m.heap = append(m.heap, heapEntry{
-				entry:  r.Current(),
-				runIdx: i,
-			})
-		}
+		m.totalEntries += r.entries
 	}
-
-	heap.Init(&m.heap)
 	return m, nil
 }
 
-func (m *Merger) Pop() WALEntry {
-	if len(m.heap) == 0 {
-		return WALEntry{}
-	}
-
-	item := heap.Pop(&m.heap).(heapEntry)
-	entry := item.entry
-	runIdx := item.runIdx
-
-	m.runs[runIdx].advance()
-	if !m.runs[runIdx].Done() {
-		heap.Push(&m.heap, heapEntry{
-			entry:  m.runs[runIdx].Current(),
-			runIdx: runIdx,
-		})
-	}
-
-	return entry
-}
-
-func (m *Merger) Len() int {
-	return len(m.heap)
-}
-
-func (m *Merger) TotalEntries() int {
-	return m.totalEntries
-}
-
 func (m *Merger) Close() error {
-	var firstErr error
+	var errs []error
 	for _, r := range m.runs {
-		if err := r.Close(); err != nil && firstErr == nil {
-			firstErr = err
+		errs = append(errs, r.file.Close())
+	}
+	return errors.Join(errs...)
+}
+
+// Run has each worker merge one directory of 256 partitions at a time.
+func (m *Merger) Run(workers int) error {
+	workers = min(max(workers, 1), 256)
+	bufferSize := min(maxRunReadBuffer, mergeReadMemory/(workers*max(len(m.runs), 1)))
+
+	var next atomic.Int64
+	var failed atomic.Bool
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			readers := make([]*bufio.Reader, len(m.runs))
+			for i := range readers {
+				readers[i] = bufio.NewReaderSize(nil, bufferSize)
+			}
+			for !failed.Load() {
+				firstByte := next.Add(1) - 1
+				if firstByte > 0xff {
+					return
+				}
+				if err := m.mergeDirectory(byte(firstByte), readers); err != nil {
+					errs[w] = err
+					failed.Store(true)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	if merged := m.entries.Load(); merged != m.totalEntries {
+		return fmt.Errorf("merged %d of %d entries: a run file is not sorted", merged, m.totalEntries)
+	}
+	return nil
+}
+
+func (m *Merger) mergeDirectory(firstByte byte, readers []*bufio.Reader) error {
+	for i, run := range m.runs {
+		if err := run.readFrom(firstByte, readers[i]); err != nil {
+			return err
 		}
 	}
-	return firstErr
+	for secondByte := range 256 {
+		id := uint16(firstByte)<<8 | uint16(secondByte)
+		writer := NewPartitionWriter(PartitionIDToPath(m.basePath, id))
+		for _, reader := range readers {
+			if err := readPartition(reader, id, writer); err != nil {
+				return fmt.Errorf("read partition %04x: %w", id, err)
+			}
+		}
+		if len(writer.entries) == 0 {
+			continue
+		}
+		if err := os.MkdirAll(PartitionIDToDirPath(m.basePath, id), 0755); err != nil {
+			return fmt.Errorf("mkdir partition dir %04x: %w", id, err)
+		}
+		if err := writer.Finalize(); err != nil {
+			return fmt.Errorf("finalize partition %04x: %w", id, err)
+		}
+		m.entries.Add(int64(len(writer.entries)))
+		m.partitions.Add(1)
+	}
+	return nil
+}
+
+func readPartition(reader *bufio.Reader, id uint16, writer *PartitionWriter) error {
+	for {
+		data, err := reader.Peek(WALEntrySize)
+		if err == io.EOF && len(data) == 0 {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		entry, err := DecodeWALEntry(data)
+		if err != nil {
+			return err
+		}
+		if Prefix5ToPartitionID(entry.Prefix5) != id {
+			return nil
+		}
+		writer.AddEntry(Prefix5ToPrefix3(entry.Prefix5), entry.BlockNum)
+		if _, err := reader.Discard(WALEntrySize); err != nil {
+			return err
+		}
+	}
 }

@@ -531,107 +531,34 @@ func (b *BulkIndexer) Finalize() error {
 		runPaths[i] = filepath.Join(b.tempDir, fmt.Sprintf("run_%06d.tmp", i))
 	}
 
-	merger, err := NewMerger(runPaths)
+	b.activeBuffer, b.flushBuffer = nil, nil
+
+	merger, err := NewMerger(b.idx.basePath, runPaths)
 	if err != nil {
 		return fmt.Errorf("create merger: %w", err)
 	}
 	defer merger.Close()
 
-	partitionBuffers := make(map[uint16][]partitionEntry)
-
-	entriesWritten := 0
-	totalEntries := merger.TotalEntries()
-	lastLogTime := time.Now()
-
-	for merger.Len() > 0 {
-		entry := merger.Pop()
-
-		partitionID := Prefix5ToPartitionID(entry.Prefix5)
-		prefix3 := Prefix5ToPrefix3(entry.Prefix5)
-
-		partitionBuffers[partitionID] = append(partitionBuffers[partitionID], partitionEntry{
-			prefix3:  prefix3,
-			blockNum: entry.BlockNum,
-		})
-		entriesWritten++
-
-		now := time.Now()
-		if now.Sub(lastLogTime) >= b.logInterval {
-			pct := float64(entriesWritten) / float64(totalEntries) * 100
-			logger.Printf("sync", "Merge: %s / %s entries (%.1f%%) | %d partitions",
-				logger.FormatCount(int64(entriesWritten)), logger.FormatCount(int64(totalEntries)), pct, len(partitionBuffers))
-			lastLogTime = now
-		}
-	}
-
-	logger.Printf("sync", "Writing %d partitions to disk with %d workers...", len(partitionBuffers), b.config.Workers)
-
-	type writeWork struct {
-		partitionID uint16
-		entries     []partitionEntry
-	}
-
-	workChan := make(chan writeWork, b.config.Workers*2)
-	var writeErr atomic.Value
-	var partitionsWritten atomic.Int64
-	var wgWrite sync.WaitGroup
-
+	stopLog := make(chan struct{})
 	go func() {
-		lastLogTime := time.Now()
-		total := int64(len(partitionBuffers))
+		ticker := time.NewTicker(max(b.logInterval, 500*time.Millisecond))
+		defer ticker.Stop()
 		for {
-			written := partitionsWritten.Load()
-			if written >= total {
-				break
+			select {
+			case <-stopLog:
+				return
+			case <-ticker.C:
+				merged := merger.entries.Load()
+				logger.Printf("sync", "Merge: %s / %s entries (%.1f%%) | %d partitions",
+					logger.FormatCount(merged), logger.FormatCount(merger.totalEntries),
+					float64(merged)/float64(merger.totalEntries)*100, merger.partitions.Load())
 			}
-			now := time.Now()
-			if now.Sub(lastLogTime) >= b.logInterval {
-				pct := float64(written) / float64(total) * 100
-				logger.Printf("sync", "Partitions: %d / %d (%.1f%%)", written, total, pct)
-				lastLogTime = now
-			}
-			time.Sleep(500 * time.Millisecond)
 		}
 	}()
-
-	for range b.config.Workers {
-		wgWrite.Add(1)
-		go func() {
-			defer wgWrite.Done()
-			for work := range workChan {
-				if writeErr.Load() != nil {
-					continue
-				}
-
-				path := PartitionIDToPath(b.idx.basePath, work.partitionID)
-				dir := PartitionIDToDirPath(b.idx.basePath, work.partitionID)
-				if err := os.MkdirAll(dir, 0755); err != nil {
-					writeErr.Store(fmt.Errorf("mkdir partition dir %04x: %w", work.partitionID, err))
-					continue
-				}
-
-				writer := NewPartitionWriter(path)
-				for _, e := range work.entries {
-					writer.AddEntry(e.prefix3, e.blockNum)
-				}
-				if err := writer.Finalize(); err != nil {
-					writeErr.Store(fmt.Errorf("finalize partition %04x: %w", work.partitionID, err))
-					continue
-				}
-
-				partitionsWritten.Add(1)
-			}
-		}()
-	}
-
-	for partitionID, entries := range partitionBuffers {
-		workChan <- writeWork{partitionID: partitionID, entries: entries}
-	}
-	close(workChan)
-	wgWrite.Wait()
-
-	if err := writeErr.Load(); err != nil {
-		return err.(error)
+	err = merger.Run(b.config.Workers)
+	close(stopLog)
+	if err != nil {
+		return fmt.Errorf("merge runs: %w", err)
 	}
 
 	b.idx.ClearBulkProgress()
@@ -647,13 +574,8 @@ func (b *BulkIndexer) Finalize() error {
 		os.Remove(path)
 	}
 
-	logger.Printf("sync", "Merge complete: %s entries across %d partitions", logger.FormatCount(int64(entriesWritten)), len(partitionBuffers))
+	logger.Printf("sync", "Merge complete: %s entries across %d partitions", logger.FormatCount(merger.entries.Load()), merger.partitions.Load())
 	return nil
-}
-
-type partitionEntry struct {
-	prefix3  [3]byte
-	blockNum uint32
 }
 
 func parallelSortWALEntries(data []WALEntry) {
