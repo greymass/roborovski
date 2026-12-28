@@ -32,6 +32,7 @@ type Indexes struct {
 	walWriter    *WALWriter
 	walCompactor *WALCompactor
 	walReader    *WALReader
+	countSeeder  *countSeeder
 
 	bulkBuffer *Buffer
 
@@ -63,6 +64,7 @@ func NewIndexes(db *pebble.DB, dataDir string) (*Indexes, error) {
 	walReader := NewWALReader(walIndex)
 	chunkReader := NewChunkReader(db, walReader)
 	walCompactor := NewWALCompactor(db, walIndex, chunkWriter)
+	chunkReader.finalSeq = walCompactor.finalSeq.Load
 
 	idx := &Indexes{
 		db:           db,
@@ -73,6 +75,7 @@ func NewIndexes(db *pebble.DB, dataDir string) (*Indexes, error) {
 		walWriter:    walWriter,
 		walCompactor: walCompactor,
 		walReader:    walReader,
+		countSeeder:  &countSeeder{reader: chunkReader, poll: countSeedPoll, segment: countSeedSegmentChunks},
 		bulkBuffer:   NewBuffer(db),
 		bulkMode:     true,
 		dataDir:      dataDir,
@@ -100,7 +103,9 @@ func (idx *Indexes) SetBulkMode(bulkMode bool) {
 		idx.flushBulkBuffer()
 		idx.bulkBuffer.Release()
 		idx.walCompactor.Start(5 * time.Second)
+		idx.countSeeder.Start()
 	} else if !wasBulk && bulkMode {
+		idx.countSeeder.Stop()
 		idx.walCompactor.Stop()
 	}
 }
@@ -476,6 +481,7 @@ func (idx *Indexes) LoadActionsWithDateRange(account uint64, contract, action st
 }
 
 func (idx *Indexes) Close() error {
+	idx.countSeeder.Stop()
 	idx.walCompactor.Stop()
 
 	if err := idx.flushBulkBuffer(); err != nil {

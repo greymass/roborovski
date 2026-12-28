@@ -1,7 +1,6 @@
 package internal
 
 import (
-	"encoding/binary"
 	"sort"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -10,6 +9,9 @@ import (
 type ChunkReader struct {
 	db        *pebble.DB
 	walReader *WALReader
+
+	// finalSeq returns the sequence at or below which stored chunks no longer change.
+	finalSeq func() uint64
 }
 
 type seqRangeFilter struct {
@@ -1136,43 +1138,6 @@ func (r *ChunkReader) GetContractWildcardWithSeqRange(account, contract uint64, 
 	}
 
 	return seqs, iter.Error()
-}
-
-func (r *ChunkReader) GetTotalCount(account uint64) (int, error) {
-	prefix := makeAccountActionsPrefix(account)
-	upperBound := incrementPrefix(prefix)
-
-	iter, err := r.db.NewIter(&pebble.IterOptions{
-		LowerBound: prefix,
-		UpperBound: upperBound,
-	})
-	if err != nil {
-		return 0, err
-	}
-	defer iter.Close()
-
-	var total int
-	for iter.First(); iter.Valid(); iter.Next() {
-		val := iter.Value()
-		if len(val) >= LeanChunkHeaderSize {
-			count := binary.LittleEndian.Uint32(val[0:4])
-			total += int(count)
-		}
-	}
-
-	if err := iter.Error(); err != nil {
-		return 0, err
-	}
-
-	if r.walReader != nil {
-		walSeqs, err := r.walReader.GetEntriesForAccount(account)
-		if err != nil {
-			return 0, err
-		}
-		total += len(walSeqs)
-	}
-
-	return total, nil
 }
 
 func incrementPrefix(prefix []byte) []byte {

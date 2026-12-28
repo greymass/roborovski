@@ -3,6 +3,7 @@ package internal
 import (
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -404,8 +405,8 @@ type WALCompactor struct {
 	index  *WALIndex
 	writer *ChunkWriter
 
-	minSeq uint64
-	maxSeq uint64
+	maxSeq   uint64
+	finalSeq atomic.Uint64
 
 	running bool
 	stopCh  chan struct{}
@@ -542,10 +543,9 @@ func (c *WALCompactor) Compact() error {
 
 	c.stats.EntriesCompacted += uint64(len(entries))
 
-	if len(entries) > 0 {
-		c.minSeq = entries[0].GlobalSeq
-		c.maxSeq = entries[len(entries)-1].GlobalSeq
-	}
+	// One run behind: a crash can make the newest chunks be written again.
+	c.finalSeq.Store(c.maxSeq)
+	c.maxSeq = entries[len(entries)-1].GlobalSeq
 
 	return nil
 }

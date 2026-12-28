@@ -8,6 +8,7 @@ const (
 	PrefixAccountActions   = 0x20
 	PrefixContractAction   = 0x21
 	PrefixContractWildcard = 0x22
+	PrefixCountCheckpoint  = 0x23
 	PrefixProperties       = 0x90
 	PrefixWAL              = 0x91
 	PrefixTimeMap          = 0x92
@@ -178,4 +179,27 @@ func parseContractWildcardKey(key []byte) (account, contract, baseSeq uint64, ok
 	contract = binary.BigEndian.Uint64(key[9:17])
 	baseSeq = binary.BigEndian.Uint64(key[17:25])
 	return account, contract, baseSeq, true
+}
+
+func makeCountCheckpointKey(account uint64) []byte {
+	buf := make([]byte, 9)
+	buf[0] = PrefixCountCheckpoint
+	binary.BigEndian.PutUint64(buf[1:9], account)
+	return buf
+}
+
+func makeCountCheckpointValue(cp countCheckpoint) []byte {
+	buf := make([]byte, 16)
+	binary.BigEndian.PutUint64(buf[0:8], cp.Count)
+	binary.BigEndian.PutUint64(buf[8:16], cp.ThroughBase)
+	return buf
+}
+
+func parseCountCheckpointValue(val []byte) (cp countCheckpoint, ok bool) {
+	if len(val) != 16 {
+		return countCheckpoint{}, false
+	}
+	cp.Count = binary.BigEndian.Uint64(val[0:8])
+	cp.ThroughBase = binary.BigEndian.Uint64(val[8:16])
+	return cp, true
 }

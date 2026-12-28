@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"io"
 	"net/http"
 	"strings"
 
@@ -50,7 +51,16 @@ func HandleAccountStats(indexes ActionIndexer, w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	totalActions, err := idx.chunkReader.GetTotalCount(accountID)
+	// net/http reports a client's disconnect only once the request body has been read.
+	if _, err := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, 1<<20)); err != nil {
+		writeAccountStatsError(w, "invalid_request", "request body could not be read", http.StatusBadRequest)
+		return
+	}
+
+	totalActions, err := idx.chunkReader.GetTotalCount(r.Context(), accountID)
+	if r.Context().Err() != nil {
+		return
+	}
 	if err != nil {
 		writeAccountStatsError(w, "internal_error", err.Error(), http.StatusInternalServerError)
 		return

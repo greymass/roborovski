@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
@@ -294,7 +295,7 @@ func TestChunkReaderGetTotalCount(t *testing.T) {
 
 	reader := NewChunkReader(db, nil)
 
-	count, err := reader.GetTotalCount(1000)
+	count, err := reader.GetTotalCount(context.Background(), 1000)
 	if err != nil {
 		t.Fatalf("GetTotalCount failed: %v", err)
 	}

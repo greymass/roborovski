@@ -133,6 +133,7 @@ func inspectOptionsFile(filename string) {
 
 var knownPrefixes = map[byte]string{
 	PrefixAccountActions:   "AccountActions",
+	PrefixCountCheckpoint:  "CountCheckpoint",
 	PrefixContractAction:   "ContractAction",
 	PrefixContractWildcard: "ContractWildcard",
 	PrefixProperties:       "Properties",
