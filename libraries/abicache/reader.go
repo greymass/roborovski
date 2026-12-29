@@ -212,19 +212,26 @@ func (r *Reader) Get(contract uint64, atBlock uint32) ([]byte, error) {
 var ErrReaderClosed = errors.New("ABI reader is closed")
 
 func (r *Reader) getWithOffset(contract uint64, atBlock uint32) ([]byte, int64, error) {
+	offset, _, err := r.findOffset(contract, atBlock)
+	if err != nil {
+		return nil, -1, err
+	}
+	data, err := r.readRecord(offset, contract, atBlock)
+	if err != nil {
+		return nil, -1, err
+	}
+	return data, offset, nil
+}
+
+// findOffset also returns the parsed ABIs that belong to the same index file as the offset.
+func (r *Reader) findOffset(contract uint64, atBlock uint32) (int64, map[int64]*goeosio.Abi, error) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.closed {
-		r.mu.Unlock()
-		return nil, -1, ErrReaderClosed
+		return -1, nil, ErrReaderClosed
 	}
 	if err := r.checkIndexGrowth(); err != nil {
-		r.mu.Unlock()
-		return nil, -1, fmt.Errorf("failed to check index growth: %w", err)
-	}
-
-	if r.indexLen == 0 {
-		r.mu.Unlock()
-		return nil, -1, fmt.Errorf("no ABI found for contract %d at block %d", contract, atBlock)
+		return -1, nil, fmt.Errorf("failed to check index growth: %w", err)
 	}
 
 	left, right := 0, r.indexLen
@@ -245,57 +252,62 @@ func (r *Reader) getWithOffset(contract uint64, atBlock uint32) ([]byte, int64, 
 		entryOffset := i * indexEntrySize
 		dataOffset = int64(binary.LittleEndian.Uint64(r.indexMmap[entryOffset+12 : entryOffset+20]))
 	}
-	r.mu.Unlock()
-
 	if dataOffset < 0 {
-		return nil, -1, fmt.Errorf("no ABI found for contract %d at block %d", contract, atBlock)
+		return -1, nil, fmt.Errorf("no ABI found for contract %d at block %d", contract, atBlock)
 	}
+	return dataOffset, r.parsedABIs, nil
+}
 
+func (r *Reader) readRecord(dataOffset int64, contract uint64, atBlock uint32) ([]byte, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.closed {
-		return nil, -1, ErrReaderClosed
+		return nil, ErrReaderClosed
 	}
 
 	header := make([]byte, 16)
 	n, err := r.dataFile.ReadAt(header, dataOffset)
 	if err != nil || n < 16 {
-		return nil, -1, fmt.Errorf("failed to read ABI header: %w", err)
+		return nil, fmt.Errorf("failed to read ABI header: %w", err)
 	}
 
 	abiLen := binary.LittleEndian.Uint32(header[12:16])
 
 	if abiLen == 0 {
-		return nil, -1, fmt.Errorf("no ABI found for contract %d at block %d (ABI was cleared)", contract, atBlock)
+		return nil, fmt.Errorf("no ABI found for contract %d at block %d (ABI was cleared)", contract, atBlock)
 	}
 
 	abiData := make([]byte, abiLen)
 	n, err = r.dataFile.ReadAt(abiData, dataOffset+16)
 	if err != nil || n < int(abiLen) {
-		return nil, -1, fmt.Errorf("failed to read ABI data: %w", err)
+		return nil, fmt.Errorf("failed to read ABI data: %w", err)
 	}
 
-	return abiData, dataOffset, nil
+	return abiData, nil
 }
 
 func (r *Reader) Decode(contract, action uint64, data []byte, atBlock uint32) (map[string]interface{}, error) {
-	abiBytes, offset, err := r.getWithOffset(contract, atBlock)
+	offset, parsed, err := r.findOffset(contract, atBlock)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get ABI: %w", err)
 	}
 
 	r.parsedABIsMu.RLock()
-	cachedABI, found := r.parsedABIs[offset]
+	cachedABI, found := parsed[offset]
 	r.parsedABIsMu.RUnlock()
 
 	if !found {
+		abiBytes, err := r.readRecord(offset, contract, atBlock)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get ABI: %w", err)
+		}
 		var abi goeosio.Abi
 		if err := json.Unmarshal(abiBytes, &abi); err != nil {
 			return nil, fmt.Errorf("failed to parse ABI: %w", err)
 		}
 
 		r.parsedABIsMu.Lock()
-		r.parsedABIs[offset] = &abi
+		parsed[offset] = &abi
 		r.parsedABIsMu.Unlock()
 
 		cachedABI = &abi
