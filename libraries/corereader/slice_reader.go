@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -3569,17 +3572,29 @@ func (sb *SliceBatch) ExtractTransactionIDsOnly(numWorkers int) (map[uint32][][3
 	var firstErr error
 	var mu sync.Mutex
 
-	workChan := make(chan uint32, max(numWorkers, 1)*2)
+	readers := make([]*transactionIDReader, max(numWorkers, 1))
+	for i := range readers {
+		stream, err := compression.NewZstdStream()
+		if err != nil {
+			for _, r := range readers[:i] {
+				r.stream.Close()
+			}
+			return nil, err
+		}
+		readers[i] = &transactionIDReader{stream: stream}
+	}
+
+	workChan := make(chan uint32, len(readers)*2)
 	var wg sync.WaitGroup
 
-	for range max(numWorkers, 1) {
+	for _, reader := range readers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			decompBuf := make([]byte, 300*1024)
+			defer reader.stream.Close()
 
 			for blockNum := range workChan {
-				trxIDs, err := sb.blockTransactionIDs(blockNum, decompBuf)
+				trxIDs, err := sb.blockTransactionIDs(blockNum, reader)
 				mu.Lock()
 				if err == nil {
 					results[blockNum] = trxIDs
@@ -3616,7 +3631,7 @@ func (sb *SliceBatch) holds(blockNum uint32) bool {
 	return found
 }
 
-func (sb *SliceBatch) blockTransactionIDs(blockNum uint32, decompBuf []byte) ([][32]byte, error) {
+func (sb *SliceBatch) blockTransactionIDs(blockNum uint32, reader *transactionIDReader) ([][32]byte, error) {
 	if !sb.holds(blockNum) {
 		return nil, errors.New("block is not in the slice")
 	}
@@ -3632,16 +3647,69 @@ func (sb *SliceBatch) blockTransactionIDs(blockNum uint32, decompBuf []byte) ([]
 	data := sb.mmapData[entry.Offset+4:][:entry.Size]
 
 	if len(data) >= 4 && binary.LittleEndian.Uint32(data) == 0xFD2FB528 {
-		n, err := compression.ZstdDecompressInto(decompBuf, data)
-		if err == nil {
-			data = decompBuf[:n]
-		} else if !compression.ZstdIsDstSizeTooSmallError(err) {
-			return nil, fmt.Errorf("decompress: %w", err)
-		} else if data, err = compression.ZstdDecompress(nil, data); err != nil {
+		var err error
+		if data, err = reader.prefix(data); err != nil {
 			return nil, fmt.Errorf("decompress: %w", err)
 		}
 	}
 	return extractTransactionIDsFromBytes(data)
+}
+
+// transactionIDReader decodes a compressed block only as far as the end of its transaction IDs.
+type transactionIDReader struct {
+	stream *compression.ZstdStream
+	buf    []byte
+}
+
+func (r *transactionIDReader) prefix(frame []byte) ([]byte, error) {
+	if err := r.stream.Reset(frame); err != nil {
+		return nil, err
+	}
+	buf, err := readFrameTo(r.buf[:0], r.stream, 48+2*binary.MaxVarintLen64)
+	if err == nil {
+		buf, err = readFrameTo(buf, r.stream, transactionIDsEnd(buf))
+	}
+	r.buf = buf
+	return buf, err
+}
+
+// readFrameTo reads until buf holds n bytes or the frame ends, growing buf only as data arrives.
+func readFrameTo(buf []byte, src io.Reader, n int) ([]byte, error) {
+	for len(buf) < n {
+		step := min(n-len(buf), 1<<20)
+		buf = slices.Grow(buf, step)
+		got, err := src.Read(buf[len(buf) : len(buf)+step])
+		buf = buf[:len(buf)+got]
+		if err == io.EOF {
+			return buf, nil
+		}
+		if err != nil {
+			return buf, err
+		}
+	}
+	return buf, nil
+}
+
+// transactionIDsEnd returns where a block's transaction IDs end, or 0 when its header does not say.
+func transactionIDsEnd(data []byte) int {
+	pos := 48
+	if len(data) < pos {
+		return 0
+	}
+	_, n := binary.Uvarint(data[pos:])
+	if n <= 0 {
+		return 0
+	}
+	pos += n
+	count, n := binary.Uvarint(data[pos:])
+	if n <= 0 {
+		return 0
+	}
+	pos += n
+	if count > uint64(math.MaxInt-pos)/32 {
+		return math.MaxInt
+	}
+	return pos + int(count)*32
 }
 
 // BlockCount returns the number of blocks in this batch.

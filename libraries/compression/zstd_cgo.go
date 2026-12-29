@@ -22,6 +22,33 @@ func ZstdDecompressInto(dst, src []byte) (int, error) {
 	return zstd.DecompressInto(dst, src)
 }
 
+// ZstdStream decodes one zstd frame and serves it to its caller's reads.
+type ZstdStream struct {
+	buf []byte
+	out bytes.Reader
+}
+
+func NewZstdStream() (*ZstdStream, error) {
+	return &ZstdStream{}, nil
+}
+
+func (s *ZstdStream) Reset(src []byte) error {
+	buf, err := zstd.Decompress(s.buf[:0], src)
+	if err != nil {
+		s.out.Reset(nil)
+		return err
+	}
+	s.buf = buf
+	s.out.Reset(buf)
+	return nil
+}
+
+func (s *ZstdStream) Read(p []byte) (int, error) {
+	return s.out.Read(p)
+}
+
+func (s *ZstdStream) Close() {}
+
 func ZstdIsDstSizeTooSmallError(err error) bool {
 	return zstd.IsDstSizeTooSmallError(err)
 }

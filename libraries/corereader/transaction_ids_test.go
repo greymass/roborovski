@@ -2,6 +2,7 @@ package corereader
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -55,13 +56,15 @@ func TestExtractTransactionIDsOnlyNamesUnreadableBlock(t *testing.T) {
 		data   []byte
 		change func(*SliceBatch)
 	}{
-		"list cut short":       {data: whole[:len(whole)-1]},
-		"count past the data":  {data: hugeCount},
-		"no transaction count": {data: whole[:49]},
-		"short header":         {data: whole[:47]},
-		"empty":                {data: []byte{}},
-		"does not decompress":  {data: compressed[:len(compressed)-5]},
-		"no index entry":       {data: whole, change: func(sb *SliceBatch) { delete(sb.index, 6) }},
+		"list cut short":                  {data: whole[:len(whole)-1]},
+		"count past the data":             {data: hugeCount},
+		"no transaction count":            {data: whole[:49]},
+		"short header":                    {data: whole[:47]},
+		"empty":                           {data: []byte{}},
+		"does not decompress":             {data: compressed[:len(compressed)-5]},
+		"compressed, list cut short":      {data: compress(t, whole[:len(whole)-1])},
+		"compressed, count past the data": {data: compress(t, hugeCount)},
+		"no index entry":                  {data: whole, change: func(sb *SliceBatch) { delete(sb.index, 6) }},
 		"entry past the data": {data: whole, change: func(sb *SliceBatch) {
 			sb.index[6] = blockIndexEntry{Offset: uint64(len(sb.mmapData)) - 10, Size: 100}
 		}},
@@ -139,6 +142,67 @@ func TestExtractTransactionIDsOnlySkipsOnlyBlockOne(t *testing.T) {
 		}
 		if len(got) != want {
 			t.Fatalf("slice at %d: %d blocks, want %d", start, len(got), want)
+		}
+	}
+}
+
+func compress(t *testing.T, data []byte) []byte {
+	t.Helper()
+	compressed, err := compression.ZstdCompressLevel(nil, data, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return compressed
+}
+
+func TestExtractTransactionIDsOnlyMatchesFullDecode(t *testing.T) {
+	rng := rand.New(rand.NewPCG(463, 1))
+	tests := []struct {
+		ids, tail int
+		random    bool
+	}{
+		{ids: 0, tail: 0},
+		{ids: 3, tail: 1_000},
+		{ids: 3, tail: 100_000, random: true},
+		{ids: 40, tail: 600_000},
+		{ids: 40, tail: 600_000, random: true},
+		{ids: 5_000, tail: 300_000, random: true},
+		{ids: 783, tail: 2_400_000, random: true},
+	}
+	blocks := map[uint32][]byte{}
+	want := map[uint32][][32]byte{}
+	for i, tc := range tests {
+		ids := make([][32]byte, tc.ids)
+		for j := range ids {
+			for k := range ids[j] {
+				ids[j][k] = byte(rng.Uint32())
+			}
+		}
+		tail := make([]byte, tc.tail)
+		for j := range tail {
+			if tc.random {
+				tail[j] = byte(rng.Uint32())
+			} else {
+				tail[j] = byte(j % 251)
+			}
+		}
+		data := append(createBlockDataWithTxIDs(uint32(10+i), 4, ids), tail...)
+		full, err := extractTransactionIDsFromBytes(data)
+		if err != nil || !slices.Equal(full, ids) {
+			t.Fatalf("case %d: full decode gave %d IDs (%v), want %d", i, len(full), err, len(ids))
+		}
+		blocks[uint32(10+i)] = compress(t, data)
+		want[uint32(10+i)] = full
+	}
+	for _, workers := range []int{1, 8} {
+		got, err := batchOf(10, uint32(9+len(tests)), blocks).ExtractTransactionIDsOnly(workers)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for num, ids := range want {
+			if !slices.Equal(got[num], ids) {
+				t.Fatalf("%d workers, block %d: %d IDs differ from the full decode's %d", workers, num, len(got[num]), len(ids))
+			}
 		}
 	}
 }

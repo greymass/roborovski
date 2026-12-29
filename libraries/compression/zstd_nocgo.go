@@ -74,6 +74,10 @@ func ZstdDecompress(dst, src []byte) ([]byte, error) {
 }
 
 func ZstdDecompressInto(dst, src []byte) (int, error) {
+	var h zstd.Header
+	if h.Decode(src) == nil && h.HasFCS && h.FrameContentSize > uint64(len(dst)) {
+		return 0, errDstSizeTooSmall
+	}
 	dec := getDecoder()
 	defer putDecoder(dec)
 	result, err := dec.DecodeAll(src, dst[:0])
@@ -84,6 +88,34 @@ func ZstdDecompressInto(dst, src []byte) (int, error) {
 		return 0, errDstSizeTooSmall
 	}
 	return len(result), nil
+}
+
+// ZstdStream decodes one zstd frame only as far as its caller reads.
+type ZstdStream struct {
+	dec *zstd.Decoder
+	src bytes.Reader
+}
+
+func NewZstdStream() (*ZstdStream, error) {
+	// Its own decoder: one left mid-frame deadlocks a later DecodeAll on it.
+	dec, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
+	if err != nil {
+		return nil, err
+	}
+	return &ZstdStream{dec: dec}, nil
+}
+
+func (s *ZstdStream) Reset(src []byte) error {
+	s.src.Reset(src)
+	return s.dec.Reset(&s.src)
+}
+
+func (s *ZstdStream) Read(p []byte) (int, error) {
+	return s.dec.Read(p)
+}
+
+func (s *ZstdStream) Close() {
+	s.dec.Close()
 }
 
 func ZstdIsDstSizeTooSmallError(err error) bool {
