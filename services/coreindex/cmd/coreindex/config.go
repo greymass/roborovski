@@ -47,10 +47,6 @@ type Config struct {
 	LogFile     string   `name:"log-file" help:"Log output file path (logs to both stdout and file when set)"`
 	LogInterval string   `name:"log-interval" default:"3" help:"Sync progress log interval in seconds, or a duration (500ms, 1s, 3s); 0 logs at every progress check"`
 
-	SliceDownloadURL      string `name:"slice-download-url" help:"Base URL for downloading pre-built slices (disabled if empty)"`
-	SliceDownloadParallel int    `name:"slice-download-parallel" default:"4" min:"1" help:"Number of parallel slice download workers"`
-	SliceDownloadTimeout  int    `name:"slice-download-timeout" default:"30" min:"1" max:"153722867" help:"Slice download timeout in minutes"`
-
 	Replay      bool `help:"DESTRUCTIVE: Erase all data and restart sync from block 2"`
 	VerifyOnly  bool `name:"verify-only" help:"Deep validate all slices with CRC checks, then exit"`
 	RepairSlice int  `name:"repair-slice" default:"-1" min:"-1" max:"4294967295" help:"Repair specific slice by rebuilding indexes from data.log; -1 repairs none"`

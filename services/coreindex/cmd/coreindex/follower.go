@@ -34,7 +34,6 @@ func refusedFollowerFlags(cfg *Config) []string {
 	add(cfg.RepairSlice >= 0, "--repair-slice")
 	add(cfg.RepairAll, "--repair-all")
 	add(cfg.RebuildABIs, "--rebuild-abis")
-	add(cfg.SliceDownloadURL != "", "--slice-download-url")
 	add(cfg.TraceCleanupMode != "", "--trace-cleanup-mode")
 	return refused
 }

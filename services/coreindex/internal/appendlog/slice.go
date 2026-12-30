@@ -594,20 +594,6 @@ func (sm *SliceManager) loadSliceInfos() error {
 	return nil
 }
 
-// AddSliceInfo adds a slice info entry and persists to disk
-func (sm *SliceManager) AddSliceInfo(info SliceInfo) error {
-	sm.mu.Lock()
-	defer sm.mu.Unlock()
-
-	sm.sliceInfos = append(sm.sliceInfos, info)
-
-	sort.Slice(sm.sliceInfos, func(i, j int) bool {
-		return sm.sliceInfos[i].SliceNum < sm.sliceInfos[j].SliceNum
-	})
-
-	return sm.saveSliceInfos()
-}
-
 // GetSliceInfos returns all slice metadata (for status/debug)
 func (sm *SliceManager) GetSliceInfos() []SliceInfo {
 	sm.mu.RLock()

@@ -970,27 +970,6 @@ func (s *SliceStore) ReloadSliceInfos() error {
 	return s.sliceManager.loadSliceInfos()
 }
 
-// AddDownloadedSlice adds a downloaded slice to the store, updates slices.json and LIB
-func (s *SliceStore) AddDownloadedSlice(info *SliceInfo) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if err := s.sliceManager.AddSliceInfo(*info); err != nil {
-		return err
-	}
-	s.sliceManager.mu.Lock()
-	s.sliceManager.unsynced[s.sliceManager.slicePath(info.SliceNum)] = true
-	s.sliceManager.rootChanged = true
-	s.sliceManager.mu.Unlock()
-
-	if info.EndBlock > s.lib {
-		s.lib = info.EndBlock
-		s.head = info.EndBlock
-	}
-
-	return s.saveState()
-}
-
 // Background glob index building is no longer needed since indices are built
 // incrementally during AppendBlock(). This code was removed as it became redundant.
 // Validation and recovery still use BuildGlobIndex() methods when needed.

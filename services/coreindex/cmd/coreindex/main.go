@@ -46,7 +46,7 @@ var processStartedAt = time.Now()
 
 var (
 	logCategories = []string{
-		"startup", "sync", "config", "store", "validation", "http", "stream", "shutdown", "download",
+		"startup", "sync", "config", "store", "validation", "http", "stream", "shutdown",
 		"debug", "debug-timing", "debug-glob", "debug-ordering", "debug-shutdown",
 		"debug-slice", "debug-trace", "debug-startup", "profiler", "slice",
 	}
@@ -2231,7 +2231,7 @@ func main() {
 		os.Exit(0)
 	}
 
-	// Set up signal handler and cancellation BEFORE downloads and trace sync
+	// Set up signal handler and cancellation BEFORE trace sync
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -2261,47 +2261,6 @@ func main() {
 			_ = sig
 		}
 	}()
-
-	// Optional: Download pre-built slices before trace processing
-	if cfg.SliceDownloadURL != "" {
-		logger.Println("startup", "")
-		logger.Println("startup", "Slice download:")
-		logger.Printf("startup", "  Source: %s", cfg.SliceDownloadURL)
-		logger.Printf("startup", "  Parallel downloads: %d, timeout: %d min", cfg.SliceDownloadParallel, cfg.SliceDownloadTimeout)
-
-		downloader := appendlog.NewSliceDownloader(
-			cfg.SliceDownloadURL,
-			cfg.Path,
-			cfg.SliceDownloadParallel,
-			store.GetBlocksPerSlice(),
-			cfg.SliceDownloadTimeout,
-			store,
-		)
-
-		var startBlock uint32
-		currentLIB := store.GetLIB()
-		if currentLIB > 0 {
-			startBlock = currentLIB + 1
-		} else {
-			startBlock = 1
-		}
-
-		startSlice := downloader.SliceNumForBlock(startBlock)
-		logger.Printf("startup", "  Resuming from block %d (slice %d)", startBlock, startSlice)
-
-		if err := downloader.DownloadSlices(ctx, startSlice); err != nil {
-			if errors.Is(err, context.Canceled) {
-				logger.Println("startup", "  Download cancelled by user")
-			} else {
-				logger.Warning("Slice download encountered errors: %v", err)
-			}
-		}
-
-		if err := commit(); err != nil {
-			logger.Fatal("Failed to commit downloaded slices: %v", err)
-		}
-		logger.Printf("startup", "  Download complete, LIB is now %d", store.GetLIB())
-	}
 
 	// Check store state
 	myLIB := store.GetLIB()
