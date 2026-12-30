@@ -153,7 +153,7 @@ func (o *RestoreOptions) defaults() error {
 		o.Source = DefaultSource
 	}
 	if o.Downloads <= 0 {
-		o.Downloads = 8
+		o.Downloads = 64
 	}
 	if o.Log == nil {
 		o.Log = func(string, ...any) {}

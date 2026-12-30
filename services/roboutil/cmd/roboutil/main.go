@@ -34,7 +34,7 @@ type restoreConfig struct {
 	SnapshotDir     string   `name:"snapshot-dir" default:"./snapshots" help:"Directory for the nodeos snapshot"`
 	Snapshot        string   `name:"snapshot" help:"Your own nodeos snapshot file, in place of the one the publisher names"`
 	ReplaceSlice    []string `name:"replace-slice" help:"Download these slices again and change nothing else, by the numbers coreverify --full reports (comma-separated)"`
-	Downloads       int      `name:"downloads" default:"8" min:"1" max:"64" help:"Downloads at the same time"`
+	Downloads       int      `name:"downloads" default:"64" min:"1" max:"256" help:"Downloads at the same time"`
 	IgnoreFreeSpace bool     `name:"ignore-free-space" help:"Restore although the disk has less free space than the files need, for a compressed file system"`
 }
 

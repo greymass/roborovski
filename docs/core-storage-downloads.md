@@ -20,7 +20,7 @@ Every slice is checked as it arrives and put in place, so a restore that stops c
 | `--source` | Another publisher's web address, or a folder |
 | `--abi-source` | An ABI cache outside the core storage directory |
 | `--snapshot` | Your own nodeos snapshot, at or below the last block of the source |
-| `--downloads` | Downloads at the same time, 8 by default |
+| `--downloads` | Downloads at the same time, 64 by default and at most 256. Some storage hosts limit the speed of each connection, and more downloads make a restore from them faster |
 | `--ignore-free-space` | Restore onto a compressed file system that has less free space than the unpacked files need |
 
 ### Damaged slices
