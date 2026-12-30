@@ -2,7 +2,7 @@
 
 # Configuration
 BINDIR := bin
-SERVICES := actionindex coreverify apiproxy coreindex txindex
+SERVICES := actionindex coreverify apiproxy coreindex roboutil txindex
 NPROC := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 VERSION ?= $(shell git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*/*' --always --dirty 2>/dev/null || echo "dev")
 
@@ -193,6 +193,15 @@ build/coreindex:
 		echo "==> coreindex is up to date"; \
 	fi
 
+.PHONY: build/roboutil
+build/roboutil:
+	@if [ "$(call needs_rebuild,roboutil,services/roboutil services/coreindex)" = "1" ]; then \
+		echo "==> Building roboutil"; \
+		go build -ldflags "-X main.Version=$(VERSION)" -o $(BINDIR)/roboutil ./services/roboutil/cmd/roboutil; \
+	else \
+		echo "==> roboutil is up to date"; \
+	fi
+
 .PHONY: build/txindex
 build/txindex:
 	@if [ "$(call needs_rebuild,txindex,services/txindex)" = "1" ]; then \
@@ -225,6 +234,11 @@ install/apiproxy:
 install/coreindex:
 	@echo "==> Installing coreindex"
 	@go install ./services/coreindex/cmd/coreindex
+
+.PHONY: install/roboutil
+install/roboutil:
+	@echo "==> Installing roboutil"
+	@go install ./services/roboutil/cmd/roboutil
 
 .PHONY: install/txindex
 install/txindex:

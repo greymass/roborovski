@@ -23,5 +23,6 @@ use (
 	./services/apiproxy
 	./services/coreindex
 	./services/coreverify
+	./services/roboutil
 	./services/txindex
 )

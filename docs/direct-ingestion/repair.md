@@ -1,6 +1,6 @@
 # Repair
 
-When part of core storage is wrong or damaged, you remove whole slices from the end of the store and let the writer rebuild them by replay. The retained history before the removed slices stays in place and stays readable while the rebuild runs. Repair covers core storage, its indexes and metadata, and the ABI cache; it works the same in either mode.
+When part of core storage is wrong or damaged, you remove whole slices from the end of the store and let the writer rebuild them by replay. The retained history before the removed slices stays in place and stays readable while the rebuild runs. Repair covers core storage, its indexes and metadata, and the ABI cache; it works the same in either mode. When a publisher offers the chain's core storage, `roboutil core restore --replace-slice` downloads a good copy of a damaged slice and needs no replay; see [Core storage downloads](../core-storage-downloads.md).
 
 ## Choose the boundary
 

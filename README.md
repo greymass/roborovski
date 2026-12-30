@@ -19,6 +19,8 @@ make verify   # Full validation
 
 Operators who run nodeos with `eosio::roborovski_writer_plugin`, or move a store between trace_api mode and plugin mode, start at [docs/direct-ingestion](docs/direct-ingestion/README.md).
 
+To start from core storage that someone else published, or to publish your own, read [docs/core-storage-downloads.md](docs/core-storage-downloads.md).
+
 ## License
 
 The services (everything under `services/`, and this repository as a whole) are

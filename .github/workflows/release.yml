@@ -43,6 +43,7 @@ jobs:
             bin/apiproxy
             bin/coreindex
             bin/coreverify
+            bin/roboutil
             bin/txindex
             bin/checksums-sha256.txt
           generate_release_notes: true
