@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/xml"
 	"fmt"
@@ -64,6 +65,7 @@ func newHTTPClient(connections int) *http.Client {
 	tr.Protocols.SetHTTP1(true)
 	tr.ForceAttemptHTTP2 = false
 	tr.TLSNextProto = nil
+	tr.TLSClientConfig = &tls.Config{NextProtos: []string{"http/1.1"}}
 	tr.MaxIdleConnsPerHost = connections
 	tr.ResponseHeaderTimeout = 2 * time.Minute
 	tr.DisableCompression = true
