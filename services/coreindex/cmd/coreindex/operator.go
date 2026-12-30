@@ -50,7 +50,7 @@ func (c *Config) checkOperatorConflicts() error {
 		return fmt.Errorf("%s and %s are separate modes; run one at a time", modes[0], modes[1])
 	}
 	conflicts := map[string]bool{
-		"--read-only": c.ReadOnly, "--replay": c.Replay, "--verify": c.Verify, "--verify-only": c.VerifyOnly,
+		"--read-only": c.ReadOnly, "--replay": c.Replay,
 		"--repair-slice": c.RepairSlice >= 0, "--repair-all": c.RepairAll, "--rebuild-abis": c.RebuildABIs,
 	}
 	for flag, set := range conflicts {

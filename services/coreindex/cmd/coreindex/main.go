@@ -725,8 +725,7 @@ func syncFromTraceFiles(ctx context.Context, config *server.Config, traceConfig 
 				logger.Error("")
 				logger.Error("Resolution options:")
 				logger.Error("  1. Restore missing trace files for block %d", entry.BlockNum)
-				logger.Error("  2. Use --start-block %d to skip past the gap", entry.BlockNum+1)
-				logger.Error("  3. Use --replay to erase all data and restart from block 2")
+				logger.Error("  2. Use --replay to erase all data and restart from block 2")
 				logger.Error("========================================================")
 				logger.Fatal("Block %d missing from trace files (sync stopped to prevent corruption)", entry.BlockNum)
 			}
@@ -2164,71 +2163,11 @@ func main() {
 		os.Exit(0)
 	}
 
-	// Smart validation: quick by default, full on crash or --verify flag
+	// Quick by default, full after an unclean shutdown
 	logger.Println("startup", "")
 	logger.Println("startup", "Validation:")
-	if cfg.Verify {
-		logger.Println("startup", "  Full validation requested (--verify flag)")
-	}
-
-	if err := store.StartupValidation(cfg.Verify, cfg.Workers); err != nil {
+	if err := store.StartupValidation(cfg.Workers); err != nil {
 		logger.Fatal("Validation failed: %v", err)
-	}
-
-	// Exit after validation if --verify flag was used
-	if cfg.Verify {
-		logger.Println("validation", "✓ Validation complete (--verify)")
-		logger.Println("validation", "If invalid slices were found, use --repair-slice N or --repair-all to fix them")
-		logger.Println("validation", "Exiting (--verify does not sync blocks)")
-		os.Exit(0)
-	}
-
-	// Handle --verify-only mode: validate all slices and exit
-	if cfg.VerifyOnly {
-		logger.Println("startup", "")
-		logger.Println("startup", "Full slice verification mode:")
-
-		sliceInfos := store.GetSliceInfos()
-		if len(sliceInfos) == 0 {
-			logger.Println("startup", "  No slices to verify")
-			os.Exit(0)
-		}
-
-		sliceNums := make([]uint32, len(sliceInfos))
-		for i, info := range sliceInfos {
-			sliceNums[i] = info.SliceNum
-		}
-
-		logger.Printf("startup", "  Verifying %d slices with %d workers...", len(sliceNums), cfg.Workers)
-		startTime := time.Now()
-
-		results := store.ValidateSlices(sliceNums, cfg.Workers)
-
-		validCount := 0
-		invalidCount := 0
-		var invalidSlices []uint32
-		for _, result := range results {
-			if result.Valid {
-				validCount++
-			} else {
-				invalidCount++
-				invalidSlices = append(invalidSlices, result.SliceNum)
-				logger.Warning("✗ Slice %d invalid: %v", result.SliceNum, result.Error)
-			}
-		}
-
-		elapsed := time.Since(startTime)
-		logger.Printf("startup", "  Verification complete: %d valid, %d invalid in %.2fs",
-			validCount, invalidCount, elapsed.Seconds())
-
-		if invalidCount > 0 {
-			logger.Printf("startup", "  Invalid slices: %v", invalidSlices)
-			logger.Println("startup", "  Published slices are never removed here; repair core storage by removing a suffix of whole slices and replaying")
-			os.Exit(1)
-		}
-
-		logger.Println("startup", "  ✓ All slices valid")
-		os.Exit(0)
 	}
 
 	// Set up signal handler and cancellation BEFORE trace sync

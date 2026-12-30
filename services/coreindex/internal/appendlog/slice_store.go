@@ -423,17 +423,16 @@ func (s *SliceStore) BuildGlobIndexParallelWithRepair(numWorkers int, repair boo
 	return totalGlobs, nil
 }
 
-// StartupValidation performs smart validation based on shutdown state and flags
-func (s *SliceStore) StartupValidation(forceFullValidation bool, workers int) error {
+// StartupValidation performs smart validation based on shutdown state
+func (s *SliceStore) StartupValidation(workers int) error {
 	startTime := time.Now()
 
 	// Check if we need crash recovery
 	state, stateErr := s.loadStateFile()
 	cleanShutdown := stateErr == nil && state.CleanShutdown
 
-	if cleanShutdown && !forceFullValidation {
+	if cleanShutdown {
 		logger.Println("validation", "Clean shutdown detected, skipping crash recovery")
-		logger.Println("validation", "Use --verify flag to force full validation")
 
 		if err := s.updateValidationMetadata("skip", 0); err != nil {
 			logger.Warning("Failed to update validation metadata: %v", err)
@@ -443,26 +442,22 @@ func (s *SliceStore) StartupValidation(forceFullValidation bool, workers int) er
 		return nil
 	}
 
-	// Unclean shutdown or forced - run full recovery
+	// Unclean shutdown - run full recovery
 	if stateErr != nil {
 		logger.Printf("validation", "State file error (%v), running crash recovery...", stateErr)
-	} else if !state.CleanShutdown {
-		logger.Println("validation", "Unclean shutdown detected, running crash recovery...")
 	} else {
-		logger.Println("validation", "Full validation requested (--verify flag)")
+		logger.Println("validation", "Unclean shutdown detected, running crash recovery...")
 	}
 
 	// Rebuild glob indices if needed. Recovery to the committed boundary happens before the store opens.
-	if forceFullValidation || !cleanShutdown {
-		logger.Printf("validation", "Building glob index with %d workers...", workers)
-		globCount, err := s.BuildGlobIndexParallel(workers)
-		if err != nil {
-			return err
-		}
+	logger.Printf("validation", "Building glob index with %d workers...", workers)
+	globCount, err := s.BuildGlobIndexParallel(workers)
+	if err != nil {
+		return err
+	}
 
-		if err := s.updateValidationMetadata("full", globCount); err != nil {
-			logger.Warning("Failed to update validation metadata: %v", err)
-		}
+	if err := s.updateValidationMetadata("full", globCount); err != nil {
+		logger.Warning("Failed to update validation metadata: %v", err)
 	}
 
 	logger.Printf("validation", "✓ Startup validation complete in %.2fs", time.Since(startTime).Seconds())
@@ -973,220 +968,3 @@ func (s *SliceStore) ReloadSliceInfos() error {
 // Background glob index building is no longer needed since indices are built
 // incrementally during AppendBlock(). This code was removed as it became redundant.
 // Validation and recovery still use BuildGlobIndex() methods when needed.
-
-// SliceValidationResult contains the result of validating a single slice
-type SliceValidationResult struct {
-	Valid           bool
-	SliceNum        uint32
-	BlocksValidated int
-	GlobsValidated  int
-	Duration        time.Duration
-	Error           error  // nil if valid
-	ErrorBlock      uint32 // which block failed (if applicable)
-}
-
-// ValidateSlice performs validation of a slice's data integrity
-// Steps:
-// 1. Load blocks.index and verify block/glob continuity
-// 2. Sequential scan of data.log verifying CRC for each entry (no decompression)
-// 3. Cross-check: number of entries scanned matches blocks.index count
-// 4. For finalized slices: verify entry count matches expected slice size
-//
-// This is optimized for speed: sequential I/O + CRC verification without decompression.
-// A 4MB slice validates in ~0.1s vs ~40s with the old random-read approach.
-func (s *SliceStore) ValidateSlice(sliceNum uint32) *SliceValidationResult {
-	startTime := time.Now()
-	result := &SliceValidationResult{
-		SliceNum: sliceNum,
-		Valid:    false,
-	}
-
-	// Get slice info
-	var sliceInfo *SliceInfo
-	for _, info := range s.sliceManager.GetSliceInfos() {
-		if info.SliceNum == sliceNum {
-			sliceInfo = &info
-			break
-		}
-	}
-	if sliceInfo == nil {
-		result.Error = fmt.Errorf("slice %d not found in slice infos", sliceNum)
-		result.Duration = time.Since(startTime)
-		return result
-	}
-
-	logger.Printf("validation", "Validating slice %d (blocks %d-%d)...", sliceNum, sliceInfo.StartBlock, sliceInfo.MaxBlock)
-
-	// Load slice to get block index
-	slice, err := s.sliceManager.GetSliceByNum(sliceNum)
-	if err != nil {
-		result.Error = fmt.Errorf("failed to load slice %d: %w", sliceNum, err)
-		result.Duration = time.Since(startTime)
-		return result
-	}
-
-	// Get block index
-	blockIndex := slice.GetBlockIndex()
-	if blockIndex == nil {
-		result.Error = fmt.Errorf("slice %d has no block index", sliceNum)
-		result.Duration = time.Since(startTime)
-		return result
-	}
-
-	entries := blockIndex.GetAllEntries()
-	if len(entries) == 0 {
-		// Empty slice is valid (active slice that hasn't received blocks yet)
-		result.Valid = true
-		result.Duration = time.Since(startTime)
-		logger.Printf("validation", "✓ Slice %d validated: empty slice in %.2fs", sliceNum, result.Duration.Seconds())
-		return result
-	}
-
-	// Step 1: Verify block/glob continuity from index entries (very fast, in-memory)
-	var prevBlockNum uint32 = 0
-	var prevGlobMax uint64 = 0
-	var firstBlock = true
-
-	for i, entry := range entries {
-		if !firstBlock {
-			// Check block continuity
-			if entry.BlockNum != prevBlockNum+1 {
-				result.Error = fmt.Errorf("block continuity gap: expected %d, got %d", prevBlockNum+1, entry.BlockNum)
-				result.ErrorBlock = entry.BlockNum
-				result.BlocksValidated = i
-				result.Duration = time.Since(startTime)
-				logger.Warning("✗ Slice %d invalid: %v", sliceNum, result.Error)
-				return result
-			}
-
-			// Check glob continuity (GlobMin should be previous GlobMax + 1, unless empty block)
-			if entry.GlobMin > 0 && prevGlobMax > 0 && entry.GlobMin != prevGlobMax+1 {
-				if entry.GlobMax >= entry.GlobMin { // Non-empty block
-					result.Error = fmt.Errorf("glob continuity gap at block %d: expected GlobMin %d, got %d",
-						entry.BlockNum, prevGlobMax+1, entry.GlobMin)
-					result.ErrorBlock = entry.BlockNum
-					result.BlocksValidated = i
-					result.Duration = time.Since(startTime)
-					logger.Warning("✗ Slice %d invalid: %v", sliceNum, result.Error)
-					return result
-				}
-			}
-		}
-
-		// Count globs
-		if entry.GlobMax >= entry.GlobMin {
-			result.GlobsValidated += int(entry.GlobMax - entry.GlobMin + 1)
-		}
-
-		prevBlockNum = entry.BlockNum
-		prevGlobMax = entry.GlobMax
-		firstBlock = false
-	}
-
-	// Step 2: Sequential CRC scan of data.log (fast sequential I/O, no decompression)
-	slicePath := s.sliceManager.slicePath(sliceNum)
-	dataLogPath := filepath.Join(slicePath, "data.log")
-
-	hasHeader, _ := HasHeader(dataLogPath)
-	var reader *Reader
-	if hasHeader {
-		reader, err = NewReaderWithHeader(dataLogPath)
-	} else {
-		reader, err = NewReader(dataLogPath)
-	}
-	if err != nil {
-		result.Error = fmt.Errorf("failed to open data.log: %w", err)
-		result.Duration = time.Since(startTime)
-		return result
-	}
-	defer reader.Close()
-
-	// Count entries during scan (CRC verified by ScanFromOffset/Scan internally)
-	entriesScanned := 0
-	var scanErr error
-
-	scanCallback := func(offset uint64, data []byte) error {
-		entriesScanned++
-		return nil
-	}
-
-	if hasHeader {
-		scanErr = reader.ScanFromOffset(HeaderSize, scanCallback)
-	} else {
-		scanErr = reader.Scan(scanCallback)
-	}
-
-	if scanErr != nil {
-		result.Error = fmt.Errorf("data.log CRC validation failed: %w", scanErr)
-		result.Duration = time.Since(startTime)
-		logger.Warning("✗ Slice %d invalid: %v", sliceNum, result.Error)
-		return result
-	}
-
-	// Step 3: Cross-check entry counts
-	if entriesScanned != len(entries) {
-		result.Error = fmt.Errorf("entry count mismatch: blocks.index has %d entries, data.log has %d",
-			len(entries), entriesScanned)
-		result.Duration = time.Since(startTime)
-		logger.Warning("✗ Slice %d invalid: %v", sliceNum, result.Error)
-		return result
-	}
-
-	result.BlocksValidated = len(entries)
-
-	// Step 4: For finalized slices, verify entry count matches expected slice size
-	if sliceInfo.Finalized {
-		expectedBlocks := int(s.sliceManager.blocksPerSlice)
-		if result.BlocksValidated != expectedBlocks {
-			result.Error = fmt.Errorf("finalized slice block count mismatch: expected %d, got %d",
-				expectedBlocks, result.BlocksValidated)
-			result.Duration = time.Since(startTime)
-			logger.Warning("✗ Slice %d invalid: %v", sliceNum, result.Error)
-			return result
-		}
-	}
-
-	result.Valid = true
-	result.Duration = time.Since(startTime)
-	logger.Printf("validation", "✓ Slice %d validated: %d blocks, %d globs in %.2fs",
-		sliceNum, result.BlocksValidated, result.GlobsValidated, result.Duration.Seconds())
-	return result
-}
-
-// ValidateSlices validates multiple slices and returns results
-// If parallel > 1, uses parallel validation (for --verify mode)
-func (s *SliceStore) ValidateSlices(sliceNums []uint32, parallel int) []*SliceValidationResult {
-	if parallel <= 1 {
-		// Sequential validation
-		results := make([]*SliceValidationResult, len(sliceNums))
-		for i, sliceNum := range sliceNums {
-			results[i] = s.ValidateSlice(sliceNum)
-		}
-		return results
-	}
-
-	// Parallel validation
-	results := make([]*SliceValidationResult, len(sliceNums))
-	var wg sync.WaitGroup
-	workChan := make(chan int, len(sliceNums))
-
-	// Start workers
-	for w := 0; w < parallel; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := range workChan {
-				results[i] = s.ValidateSlice(sliceNums[i])
-			}
-		}()
-	}
-
-	// Send work
-	for i := range sliceNums {
-		workChan <- i
-	}
-	close(workChan)
-
-	wg.Wait()
-	return results
-}

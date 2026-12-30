@@ -29,8 +29,6 @@ func refusedFollowerFlags(cfg *Config) []string {
 		}
 	}
 	add(cfg.Replay, "--replay")
-	add(cfg.Verify, "--verify")
-	add(cfg.VerifyOnly, "--verify-only")
 	add(cfg.RepairSlice >= 0, "--repair-slice")
 	add(cfg.RepairAll, "--repair-all")
 	add(cfg.RebuildABIs, "--rebuild-abis")

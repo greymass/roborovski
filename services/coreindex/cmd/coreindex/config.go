@@ -22,7 +22,6 @@ type Config struct {
 	LogSliceInterval int    `name:"log-slice-interval" default:"100" min:"0" max:"4294967295" help:"Log slice creation every N slices; 0 turns these lines off"`
 	Zstd             bool   `help:"Enable zstd compression"`
 	ZstdLevel        int    `name:"zstd-level" default:"3" min:"1" max:"22" help:"Zstd compression level; release builds (no cgo) use four tiers: 1-2 fastest, 3-5 default, 6-9 better, 10 and above best; cgo builds use all 22 levels"`
-	Verify           bool   `help:"Rebuild all glob indexes and report invalid slices, then exit"`
 	PprofPort        string `name:"pprof-port" help:"Serve pprof on localhost at this port; empty or none disables it"`
 	Profile          bool   `help:"Enable periodic CPU profiling"`
 	ProfileInterval  int    `name:"profile-interval" default:"60" min:"1" max:"9223372036" help:"Profile logging interval in seconds"`
@@ -48,7 +47,6 @@ type Config struct {
 	LogInterval string   `name:"log-interval" default:"3" help:"Sync progress log interval in seconds, or a duration (500ms, 1s, 3s); 0 logs at every progress check"`
 
 	Replay      bool `help:"DESTRUCTIVE: Erase all data and restart sync from block 2"`
-	VerifyOnly  bool `name:"verify-only" help:"Deep validate all slices with CRC checks, then exit"`
 	RepairSlice int  `name:"repair-slice" default:"-1" min:"-1" max:"4294967295" help:"Repair specific slice by rebuilding indexes from data.log; -1 repairs none"`
 	RepairAll   bool `name:"repair-all" help:"Scan all slices and repair any with invalid indexes"`
 

@@ -22,7 +22,7 @@ func TestStartupValidation_FreshDatabase(t *testing.T) {
 	defer store.Close()
 
 	// Fresh database should pass validation quickly
-	err = store.StartupValidation(false, 4)
+	err = store.StartupValidation(4)
 	if err != nil {
 		t.Errorf("Fresh database validation failed: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestStartupValidation_CleanShutdown(t *testing.T) {
 	defer store.Close()
 
 	// Should do quick validation (not full)
-	err = store.StartupValidation(false, 4)
+	err = store.StartupValidation(4)
 	if err != nil {
 		t.Errorf("Clean shutdown validation failed: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestStartupValidation_UncleanShutdown(t *testing.T) {
 
 	// Should do full validation (detected crash)
 	// Note: This will pass because we have valid data, just unclean shutdown
-	err = store.StartupValidation(false, 4)
+	err = store.StartupValidation(4)
 	if err != nil {
 		t.Errorf("Unclean shutdown validation failed: %v", err)
 	}
@@ -135,59 +135,6 @@ func TestStartupValidation_UncleanShutdown(t *testing.T) {
 
 	if state.ValidationMethod != "full" {
 		t.Errorf("Expected full validation, got: %s", state.ValidationMethod)
-	}
-}
-
-// TestStartupValidation_ForceVerify tests --verify flag behavior
-func TestStartupValidation_ForceVerify(t *testing.T) {
-	tempDir := t.TempDir()
-
-	opts := SliceStoreOptions{
-		Debug:          false,
-		BlocksPerSlice: 1000,
-		EnableZstd:     false,
-	}
-
-	// Create store and write some blocks
-	store, err := NewSliceStore(tempDir, opts)
-	if err != nil {
-		t.Fatalf("Failed to create store: %v", err)
-	}
-
-	// Write some blocks
-	for i := uint32(1); i <= 100; i++ {
-		data := []byte("test block data")
-		if err := store.AppendBlock(i, data, uint64(i*10), uint64(i*10+9), false); err != nil {
-			t.Fatalf("Failed to append block %d: %v", i, err)
-		}
-	}
-
-	// Close cleanly
-	if err := store.Close(); err != nil {
-		t.Fatalf("Failed to close store: %v", err)
-	}
-
-	// Reopen
-	store, err = NewSliceStore(tempDir, opts)
-	if err != nil {
-		t.Fatalf("Failed to reopen store: %v", err)
-	}
-	defer store.Close()
-
-	// Force full validation with flag
-	err = store.StartupValidation(true, 4) // Force verify
-	if err != nil {
-		t.Errorf("Force verify validation failed: %v", err)
-	}
-
-	// Verify full validation was performed
-	state, err := store.loadStateFile()
-	if err != nil {
-		t.Fatalf("Failed to load state: %v", err)
-	}
-
-	if state.ValidationMethod != "full" {
-		t.Errorf("Expected full validation with --verify, got: %s", state.ValidationMethod)
 	}
 }
 

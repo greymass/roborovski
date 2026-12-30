@@ -209,7 +209,7 @@ func TestSliceSizeCheckedInEveryMode(t *testing.T) {
 				{"--reset-after-block", "10000"},
 				{"--preflight", "--preflight-target", "plugin"},
 				{"--preflight", "--preflight-target", "trace_api"},
-				{"--replay", "--verify"},
+				{"--replay"},
 				{"--read-only"},
 			} {
 				out, code := run(t, bin, append(base, args...)...)
