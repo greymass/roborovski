@@ -150,7 +150,9 @@ func restoreSummary(cfg restoreConfig, res *coresource.RestoreResult) string {
 		b.WriteString("nodeos, ")
 	}
 	b.WriteString("coreindex, actionindex, txindex.\n")
-	if res.KeptThrough > 0 && res.SnapshotPath != "" {
+	if len(cfg.ReplaceSlice) > 0 {
+		fmt.Fprintf(&b, "Start nodeos this once with --replay-blockchain and --snapshot, on a snapshot at or below block %d. It cannot continue from its own state after a slice is replaced.\n", res.Head)
+	} else if res.KeptThrough > 0 && res.SnapshotPath != "" {
 		b.WriteString("Leave --snapshot out if nodeos already has chain state; it then continues from its own last block.\n")
 	}
 	return b.String()

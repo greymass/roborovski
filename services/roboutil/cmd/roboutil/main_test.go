@@ -22,3 +22,11 @@ func TestRestoreSummarySaysWhenToLeaveOutTheSnapshot(t *testing.T) {
 		t.Errorf("summary without a snapshot:\n%s", got)
 	}
 }
+
+func TestRestoreSummarySaysHowNodeosStartsAfterAReplacedSlice(t *testing.T) {
+	res := &coresource.RestoreResult{Head: 20000, KeptThrough: 20000, Downloaded: 1}
+	got := restoreSummary(restoreConfig{IndexStorage: "/core", ReplaceSlice: []string{"1"}}, res)
+	if !strings.Contains(got, "--replay-blockchain and --snapshot, on a snapshot at or below block 20000") {
+		t.Errorf("summary of a replaced slice:\n%s", got)
+	}
+}
