@@ -170,6 +170,22 @@ func TestFullValidationRejectsDamagedCommittedContent(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "DATA_OUT_OF_BOUNDS"},
+		{"sequence repeated between two blocks", func(t *testing.T, root string, _ *coremanifest.Manifest) {
+			repeatLastSequence(t, filepath.Join(root, "history_0000010001-0000020000", "blocks.index"), 500)
+		}, "SEQUENCE_OVERLAP"},
+		{"sequence repeated between two slices", func(t *testing.T, root string, _ *coremanifest.Manifest) {
+			repeatLastSequence(t, filepath.Join(root, "history_0000010001-0000020000", "blocks.index"), 0)
+		}, "SEQUENCE_OVERLAP"},
+		{"data after a finalized slice's last indexed block", func(t *testing.T, root string, _ *coremanifest.Manifest) {
+			f, err := os.OpenFile(filepath.Join(root, "history_0000010001-0000020000", "data.log"), os.O_APPEND|os.O_WRONLY, 0644)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if _, err := f.Write(make([]byte, 40)); err != nil {
+				t.Fatal(err)
+			}
+		}, "UNINDEXED_DATA"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, m := committedStore(t)
@@ -196,5 +212,45 @@ func flipByte(t *testing.T, path string, at int64) {
 	b[0] ^= 0xff
 	if _, err := f.WriteAt(b, at); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// repeatLastSequence lowers the first global sequence of one blocks.index entry by 1, onto the last one of the block before it.
+func repeatLastSequence(t *testing.T, path string, entry int) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := data[4+entry*32+16:]
+	binary.LittleEndian.PutUint64(at, binary.LittleEndian.Uint64(at)-1)
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSequenceOverlapsAllowGapsAndBlocksWithoutActions(t *testing.T) {
+	block := func(num uint32, first, last uint64) BlockIndexEntry {
+		return BlockIndexEntry{BlockNum: num, GlobMin: first, GlobMax: last}
+	}
+	entries := []BlockIndexEntry{block(2, 0, 0), block(3, 1, 4), block(4, 0, 0), block(5, 6, 6), block(6, 6, 9)}
+	overlaps := sequenceOverlaps(entries)
+	if len(overlaps) != 1 || overlaps[0] != (sequenceOverlap{block: 6, first: 6, last: 6}) {
+		t.Fatalf("overlaps %+v, want one at block 6", overlaps)
+	}
+}
+
+func TestCoverageReportsUnindexedRecordBetweenBlocks(t *testing.T) {
+	root := t.TempDir()
+	copyTree(t, fixtureSlices, root)
+	dir := filepath.Join(root, "history_0000000001-0000010000")
+	idx, err := LoadBlockIndex(filepath.Join(dir, "blocks.index"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx.entries = append(idx.entries[:100:100], idx.entries[101:]...)
+	issues := validateCoverage(SliceInfo{StartBlock: 1, EndBlock: 10000, MaxBlock: 10000, Finalized: true}, filepath.Join(dir, "data.log"), idx)
+	if len(issues) != 1 || issues[0].Type != "UNINDEXED_DATA" || issues[0].BlockNum != idx.entries[100].BlockNum {
+		t.Fatalf("got %+v, want one UNINDEXED_DATA before block %d", issues, idx.entries[100].BlockNum)
 	}
 }

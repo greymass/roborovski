@@ -44,6 +44,8 @@ type SliceValidation struct {
 	OnblockCount   int               `json:"onblock_count,omitempty"`
 	BlocksChecked  int               `json:"blocks_checked,omitempty"`
 	FirstBlock     uint32            `json:"first_block,omitempty"`
+	firstSeq       uint64
+	lastSeq        uint64
 }
 
 // ValidationReport is the final validation summary
@@ -487,6 +489,16 @@ func (v *Validator) validateSlice(sliceInfo SliceInfo) SliceValidation {
 	blockIndex, blockIssues := v.validateBlockIndex(sliceInfo, blockIndexPath)
 	if blockIndex != nil {
 		result.FirstBlock = blockIndex.minBlock
+		for _, e := range blockIndex.GetAllEntries() {
+			if e.GlobMax == 0 {
+				continue
+			}
+			if result.firstSeq == 0 {
+				result.firstSeq = e.GlobMin
+			}
+			result.lastSeq = e.GlobMax
+		}
+		result.Issues = append(result.Issues, validateCoverage(sliceInfo, filepath.Join(slicePath, "data.log"), blockIndex)...)
 	}
 	result.Issues = append(result.Issues, blockIssues...)
 
@@ -593,6 +605,12 @@ func (v *Validator) validateBlockIndex(sliceInfo SliceInfo, indexPath string) (*
 		prevBlockNum = entry.BlockNum
 	}
 
+	if sliceInfo.Finalized || v.manifest != nil {
+		for _, o := range sequenceOverlaps(entries) {
+			issues = append(issues, o.issue(sliceInfo.SliceNum))
+		}
+	}
+
 	if v.manifest != nil && sliceInfo.IndexLimit > 0 && prevBlockNum != v.manifest.Head {
 		issues = append(issues, ValidationIssue{
 			Severity: "ERROR",
@@ -605,6 +623,73 @@ func (v *Validator) validateBlockIndex(sliceInfo SliceInfo, indexPath string) (*
 	}
 
 	return blockIndex, issues
+}
+
+type sequenceOverlap struct {
+	block       uint32
+	first, last uint64
+}
+
+func (o sequenceOverlap) issue(sliceNum uint32) ValidationIssue {
+	return ValidationIssue{
+		Severity: "ERROR",
+		Type:     "SEQUENCE_OVERLAP",
+		SliceNum: sliceNum,
+		BlockNum: o.block,
+		File:     "blocks.index",
+		Message:  fmt.Sprintf("Block %d starts at global sequence %d, but an earlier block ends at %d", o.block, o.first, o.last),
+	}
+}
+
+// sequenceOverlaps lists the blocks whose first global sequence is not above the last one before it. Gaps are normal: context-free actions are not stored, and a block without actions stores 0 and 0.
+func sequenceOverlaps(entries []BlockIndexEntry) []sequenceOverlap {
+	var overlaps []sequenceOverlap
+	var last uint64
+	for _, e := range entries {
+		if e.GlobMax == 0 {
+			continue
+		}
+		if e.GlobMin <= last {
+			overlaps = append(overlaps, sequenceOverlap{block: e.BlockNum, first: e.GlobMin, last: last})
+		}
+		last = e.GlobMax
+	}
+	return overlaps
+}
+
+// validateCoverage checks that the indexed records fill data.log without a byte between or after them.
+func validateCoverage(sliceInfo SliceInfo, dataLogPath string, blockIndex *BlockIndex) []ValidationIssue {
+	var issues []ValidationIssue
+	report := func(block uint32, format string, args ...any) {
+		issues = append(issues, ValidationIssue{
+			Severity: "ERROR",
+			Type:     "UNINDEXED_DATA",
+			SliceNum: sliceInfo.SliceNum,
+			BlockNum: block,
+			File:     "data.log",
+			Message:  fmt.Sprintf(format, args...),
+		})
+	}
+	var next uint64
+	if _, err := corereader.ReadDataLogHeader(dataLogPath); err == nil {
+		next = corereader.DataLogHeaderSize
+	}
+	for _, e := range blockIndex.GetAllEntries() {
+		if e.Offset != next {
+			report(e.BlockNum, "Block %d starts at byte %d, the record before it ends at byte %d", e.BlockNum, e.Offset, next)
+		}
+		next = e.Offset + 8 + uint64(e.Size)
+	}
+	end := sliceInfo.DataEnd
+	if end == 0 && sliceInfo.Finalized {
+		if info, err := os.Stat(dataLogPath); err == nil {
+			end = uint64(info.Size())
+		}
+	}
+	if next < end {
+		report(0, "data.log holds %d bytes after the last indexed block", end-next)
+	}
+	return issues
 }
 
 // validateDataLog checks data.log integrity
@@ -812,6 +897,17 @@ func (v *Validator) validateCrossSlice(slices []SliceInfo, results []SliceValida
 			}
 		}
 	}
+	var last uint64
+	for i, r := range results {
+		if r.firstSeq == 0 || (v.manifest == nil && !slices[i].Finalized) {
+			continue
+		}
+		if r.firstSeq <= last {
+			v.addIssue(sequenceOverlap{block: r.FirstBlock, first: r.firstSeq, last: last}.issue(r.SliceNum))
+		}
+		last = r.lastSeq
+	}
+
 	// Check for overlapping ranges
 	for i := 1; i < len(slices); i++ {
 		prev := slices[i-1]

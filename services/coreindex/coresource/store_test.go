@@ -36,7 +36,7 @@ func testBlock(n uint32, writer, branch byte) []byte {
 	b = binary.LittleEndian.AppendUint32(b, 1000+uint32(writer))
 	id := testID(n, branch)
 	b = append(b, id[:]...)
-	b = binary.LittleEndian.AppendUint64(b, uint64(n)*3)
+	b = binary.LittleEndian.AppendUint64(b, uint64(n))
 	return testEncoder.EncodeAll(append(b, 0, 0, 0, 0, 0), nil)
 }
 
@@ -110,7 +110,7 @@ func writeStore(t *testing.T, core string, spec storeSpec) {
 	check(t, err)
 	var batch []appendlog.BlockEntry
 	for n := max(head+1, 2); n <= spec.head; n++ {
-		batch = append(batch, appendlog.BlockEntry{BlockNum: n, Data: testBlock(n, spec.writer, spec.branch), PreCompressed: true, GlobMin: uint64(n) * 3, GlobMax: uint64(n) * 3})
+		batch = append(batch, appendlog.BlockEntry{BlockNum: n, Data: testBlock(n, spec.writer, spec.branch), PreCompressed: true, GlobMin: uint64(n), GlobMax: uint64(n)})
 		if text, ok := abiAt(n); ok {
 			check(t, w.Write(n, uint64(n%5), []byte(text)))
 		}
