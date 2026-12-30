@@ -56,6 +56,31 @@ func (p *Publisher) ResetAfter(n uint32, hook func(ResetStep) error) (*ResetResu
 	case m.ABIFloor > 0 && n < m.ABIFloor:
 		return nil, fmt.Errorf("block %d is below the ABI cache's first block %d, so no ABI history at the boundary would remain", n, m.ABIFloor)
 	}
+	return p.reset(n, hook)
+}
+
+// ResetAll removes every slice and ABI entry and keeps the store's identity.
+func (p *Publisher) ResetAll(hook func(ResetStep) error) (*ResetResult, error) {
+	if p.adopt {
+		return nil, errors.New("the store has no manifest")
+	}
+	return p.reset(0, hook)
+}
+
+// BumpEpoch commits the same head under a new epoch, so readers drop saved positions before a slice below the head is replaced.
+func (p *Publisher) BumpEpoch() error {
+	next := *p.manifest
+	next.Epoch++
+	if err := coremanifest.WriteManifest(p.cfg.CoreRoot, &next); err != nil {
+		return fmt.Errorf("manifest: %w", err)
+	}
+	p.manifest = &next
+	return p.publishView()
+}
+
+func (p *Publisher) reset(n uint32, hook func(ResetStep) error) (*ResetResult, error) {
+	span := p.cfg.SliceSpan
+	m := *p.manifest
 	step := func(s ResetStep) error {
 		if hook == nil {
 			return nil
@@ -80,8 +105,11 @@ func (p *Publisher) ResetAfter(n uint32, hook func(ResetStep) error) (*ResetResu
 		next.Epoch++
 		next.Head, next.SliceDataEnd, next.SliceIndexLen = n, b.SliceDataEnd, b.SliceIndexLen
 		next.ABIDataEnd, next.ABIIndexLen = abiEnd, abiLen
-		if next.HeadID, err = p.cfg.HeadID(b.HeadData); err != nil {
-			return nil, fmt.Errorf("block ID of block %d: %w", n, err)
+		next.HeadID = [32]byte{}
+		if n > 0 {
+			if next.HeadID, err = p.cfg.HeadID(b.HeadData); err != nil {
+				return nil, fmt.Errorf("block ID of block %d: %w", n, err)
+			}
 		}
 		if err := coremanifest.WriteManifest(p.cfg.CoreRoot, &next); err != nil {
 			return nil, fmt.Errorf("manifest: %w", err)

@@ -49,7 +49,7 @@ Both roots record the same chain ID, UUID pair and slice span. A writer refuses 
 | 120 | 4 | reserved, zero |
 | 124 | 4 | checksum of bytes 0 to 123 |
 
-The manifest is the commit record and the only record of where a writer resumes. The store UUIDs must match the bindings. The head block ID lets a writer check blocks it applies again without reading the head record. Slices below the head slice are committed whole. The epoch starts at 1 and changes only when a repair reset removes a suffix of slices.
+The manifest is the commit record and the only record of where a writer resumes. The store UUIDs must match the bindings. The head block ID lets a writer check blocks it applies again without reading the head record. Slices below the head slice are committed whole. The epoch starts at 1. It changes when a reset removes a suffix of slices, and before a writer replaces a slice below the head with another writer's copy, whose records can have other lengths.
 
 A writer replaces the manifest by writing a temporary file in `control`, syncing it, renaming it over `manifest`, and syncing `control`. Writers, `coreindex --recover`, `--reset-after-block` and `--preflight` read the manifest.
 
