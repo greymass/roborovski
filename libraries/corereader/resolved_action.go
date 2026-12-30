@@ -2,10 +2,19 @@ package corereader
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/greymass/roborovski/libraries/chain"
 	"github.com/greymass/roborovski/libraries/corestream"
 )
+
+// lookupError types coreindex's "glob N not found" answer, which arrives as text over HTTP and the stream.
+func lookupError(answer string, err error) error {
+	if strings.HasPrefix(answer, "glob ") && strings.Contains(answer, " not found") {
+		return fmt.Errorf("%w: %w", err, ErrSequenceNotFound)
+	}
+	return err
+}
 
 func resolvedActionTraces(globalSeqs []uint64, actions []corestream.ResolvedAction) ([]chain.ActionTrace, error) {
 	if len(actions) != len(globalSeqs) {

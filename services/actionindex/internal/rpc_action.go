@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -68,12 +69,12 @@ func HandleAction(cfg *Config, reader corereader.Reader, abis *abicache.Verified
 	}
 
 	actions, _, err := getActionsByGlobalSeqs(reader, []uint64{seq})
-	if err != nil {
+	if err != nil && !errors.Is(err, corereader.ErrSequenceNotFound) {
 		writeActionLookupError(w, "internal_error", "failed to fetch action", http.StatusInternalServerError)
 		return
 	}
 
-	if len(actions) == 0 {
+	if len(actions) == 0 || actions[0].BlockNum == 0 {
 		writeActionLookupError(w, "not_found", "action not found", http.StatusNotFound)
 		return
 	}

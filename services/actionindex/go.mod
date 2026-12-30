@@ -10,6 +10,7 @@ require (
 	github.com/greymass/roborovski/libraries/config v1.0.5
 	github.com/greymass/roborovski/libraries/coremanifest v1.0.5
 	github.com/greymass/roborovski/libraries/corereader v1.0.5
+	github.com/greymass/roborovski/libraries/corestream v1.0.5
 	github.com/greymass/roborovski/libraries/encoding v1.0.5
 	github.com/greymass/roborovski/libraries/logger v1.0.5
 	github.com/greymass/roborovski/libraries/openapi v1.0.5
@@ -41,7 +42,6 @@ require (
 	github.com/google/pprof v0.0.0-20251213031049-b05bdaca462f // indirect
 	github.com/greymass/go-eosio v0.2.8 // indirect
 	github.com/greymass/roborovski/libraries/compression v1.0.5 // indirect
-	github.com/greymass/roborovski/libraries/corestream v1.0.5 // indirect
 	github.com/greymass/roborovski/libraries/enforce v1.0.5 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/klauspost/compress v1.18.1 // indirect

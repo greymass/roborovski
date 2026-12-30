@@ -269,7 +269,7 @@ func (sm *SliceManager) GetSliceForGlob(glob uint64) (*Slice, error) {
 	}
 	sm.mu.RUnlock()
 
-	return nil, fmt.Errorf("glob %d not found in any slice", glob)
+	return nil, fmt.Errorf("glob %d in any slice: %w", glob, ErrNotFound)
 }
 
 // GetSliceByNum returns a specific slice by number
@@ -828,7 +828,7 @@ func (s *Slice) GetBlockByGlob(glob uint64) (uint32, error) {
 	}
 
 	// Binary search: find the block where GlobMax >= glob
-	// Since globs are contiguous across blocks, this finds the right block
+	// A glob between two blocks belongs to a context-free action, which is not stored
 	i := sort.Search(len(entries), func(i int) bool {
 		return entries[i].GlobMax >= glob
 	})

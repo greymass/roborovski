@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -205,8 +206,10 @@ func TestRemoteGlobLookupErrors(t *testing.T) {
 	}
 
 	for name, reader := range map[string]corereader.BaseReader{"HTTP": httpReader, "stream": streamReader} {
-		if _, _, err := reader.GetActionsByGlobalSeqs([]uint64{999999999999}); err == nil || !strings.Contains(err.Error(), "not found") {
-			t.Errorf("%s: missing glob err = %v, want not found", name, err)
+		for _, glob := range []uint64{0, 30958, 999999999999} {
+			if _, _, err := reader.GetActionsByGlobalSeqs([]uint64{glob}); !errors.Is(err, corereader.ErrSequenceNotFound) {
+				t.Errorf("%s: missing glob %d err = %v, want ErrSequenceNotFound", name, glob, err)
+			}
 		}
 		got, _, err := reader.GetActionsByGlobalSeqs(nil)
 		if err != nil || len(got) != 0 {

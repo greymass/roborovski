@@ -1610,6 +1610,9 @@ func (sr *SliceReader) findSliceForGlobTracked(glob uint64) (*SliceInfo, bool, e
 	sliceInfo, err := sr.findSliceForGlobLegacy(glob)
 	if err != nil {
 		if lim, ok := sr.headLimit(); ok && glob > sr.sharedMetadata.highestGlob() {
+			if lim > 0 {
+				return nil, true, fmt.Errorf("glob %d: %w %d: %w", glob, ErrBeyondHead, lim, ErrSequenceNotFound)
+			}
 			return nil, true, fmt.Errorf("glob %d: %w %d", glob, ErrBeyondHead, lim)
 		}
 		return nil, true, err
@@ -1743,6 +1746,7 @@ func (sr *SliceReader) findSliceForGlobLegacy(glob uint64) (*SliceInfo, error) {
 
 	left, right := 0, len(slicesCopy)-1
 	iteration := 0
+	unread := len(slicesCopy) == 0
 
 	for left <= right {
 		iteration++
@@ -1780,6 +1784,7 @@ func (sr *SliceReader) findSliceForGlobLegacy(glob uint64) (*SliceInfo, error) {
 			reader, err := sr.getSliceReader(slice.SliceNum)
 			if err != nil {
 				logger.Printf("warning", "Slice %d failed to load, skipping: %v", slice.SliceNum, err)
+				unread = true
 				left = mid + 1
 				continue
 			}
@@ -1787,6 +1792,7 @@ func (sr *SliceReader) findSliceForGlobLegacy(glob uint64) (*SliceInfo, error) {
 			sr.releaseSliceReader(reader)
 			if globMin == 0 && globMax == 0 {
 				logger.Printf("warning", "Slice %d has empty block index, skipping", slice.SliceNum)
+				unread = true
 				left = mid + 1
 				continue
 			}
@@ -1817,7 +1823,10 @@ func (sr *SliceReader) findSliceForGlobLegacy(glob uint64) (*SliceInfo, error) {
 		return newSlice, nil
 	}
 
-	return nil, fmt.Errorf("glob %d not found in any slice", glob)
+	if unread || err != nil {
+		return nil, fmt.Errorf("glob %d not found in any slice", glob)
+	}
+	return nil, fmt.Errorf("glob %d not found in any slice: %w", glob, ErrSequenceNotFound)
 }
 
 func (sr *SliceReader) discoverSliceForGlob(glob uint64, knownSlices []SliceInfo) (*SliceInfo, error) {
@@ -2765,7 +2774,7 @@ func (r *sliceReader) binarySearchGlob(glob uint64) (uint32, error) {
 		return 0, fmt.Errorf("glob %d not found in slice %d: %w", glob, r.sliceNum, err)
 	}
 	if !found {
-		return 0, fmt.Errorf("glob %d not found in slice %d after reload", glob, r.sliceNum)
+		return 0, fmt.Errorf("glob %d not found in slice %d after reload: %w", glob, r.sliceNum, ErrSequenceNotFound)
 	}
 	return blockNum, nil
 }
@@ -4321,6 +4330,11 @@ func (sr *SliceReader) GetActionsByGlobalSeqs(globalSeqs []uint64) ([]chain.Acti
 			return nil, nil, sliceLoadErr
 		}
 	}
+	releaseSlices := func() {
+		for _, reader := range sliceCache {
+			sr.releaseSliceReader(reader)
+		}
+	}
 	phase1bDuration := time.Since(phase1bStart)
 
 	// Phase 1c: Block lookups for unresolved globs
@@ -4335,6 +4349,7 @@ func (sr *SliceReader) GetActionsByGlobalSeqs(globalSeqs []uint64) ([]chain.Acti
 
 		blockNum, err := reader.binarySearchGlob(glob)
 		if err != nil {
+			releaseSlices()
 			return nil, nil, fmt.Errorf("glob %d not found in slice %d: %w", glob, sliceNum, err)
 		}
 
@@ -4343,9 +4358,7 @@ func (sr *SliceReader) GetActionsByGlobalSeqs(globalSeqs []uint64) ([]chain.Acti
 	phase1cDuration := time.Since(phase1cStart)
 	phase1Duration := time.Since(phase1Start)
 
-	for _, reader := range sliceCache {
-		sr.releaseSliceReader(reader)
-	}
+	releaseSlices()
 
 	// Group blocks by slice for efficient batch processing
 	// This reduces LRU cache thrashing by processing all blocks from one slice together

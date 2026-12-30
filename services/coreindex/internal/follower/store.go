@@ -325,8 +325,11 @@ func (s *Store) GetBlockByGlob(glob uint64) (uint32, error) {
 	}
 	seen := s.polls.Load()
 	blockNum, err := r.GetBlockByGlob(glob)
-	if err != nil {
+	if errors.Is(err, corereader.ErrSequenceNotFound) || errors.Is(err, corereader.ErrBeyondHead) || errors.Is(err, corereader.ErrNotReady) {
 		return 0, appendlog.ErrNotFound
+	}
+	if err != nil {
+		return 0, err
 	}
 	if blockNum > s.served.Load() {
 		s.catchUp(seen)

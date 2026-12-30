@@ -246,7 +246,7 @@ func (sr *StreamReader) GetActionsByGlobalSeqs(globalSeqs []uint64) ([]chain.Act
 
 	resp, err := sr.client.QueryGlobs(globalSeqs, 30*time.Second)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, lookupError(err.Error(), err)
 	}
 
 	results, err := resolvedActionTraces(globalSeqs, resp.Actions)

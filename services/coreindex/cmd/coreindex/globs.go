@@ -17,8 +17,11 @@ func resolveActionsByGlobs(store appendlog.StoreInterface, globalSeqs []uint64) 
 	byBlock := make(map[uint32]map[uint64][]int)
 	for i, glob := range globalSeqs {
 		blockNum, err := store.GetBlockByGlob(glob)
-		if err != nil {
+		if errors.Is(err, appendlog.ErrNotFound) {
 			return nil, fmt.Errorf("glob %d %w: %v", glob, errGlobNotFound, err)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to look up glob %d: %w", glob, err)
 		}
 		if byBlock[blockNum] == nil {
 			byBlock[blockNum] = make(map[uint64][]int)

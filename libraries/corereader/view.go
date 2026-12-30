@@ -17,6 +17,8 @@ var (
 	ErrNotReady = errors.New("not ready: no published view")
 	// ErrBeyondHead means a block above the published head was requested.
 	ErrBeyondHead = errors.New("beyond published head")
+	// ErrSequenceNotFound means no stored action has the global sequence, as opposed to a failure to read the store.
+	ErrSequenceNotFound = errors.New("no stored action has this global sequence")
 )
 
 type publishedView struct {

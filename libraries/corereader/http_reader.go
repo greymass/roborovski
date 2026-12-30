@@ -325,7 +325,11 @@ func (hr *HTTPReader) GetActionsByGlobalSeqs(globalSeqs []uint64) ([]chain.Actio
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, nil, fmt.Errorf("get_actions_by_globs_binary failed: %s", string(body))
+		err := fmt.Errorf("get_actions_by_globs_binary failed: %s", string(body))
+		if resp.StatusCode == http.StatusNotFound {
+			err = lookupError(string(body), err)
+		}
+		return nil, nil, err
 	}
 
 	data, err := io.ReadAll(resp.Body)

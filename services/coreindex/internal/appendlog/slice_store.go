@@ -746,7 +746,7 @@ func (s *SliceStore) GetBlockByGlob(glob uint64) (uint32, error) {
 
 	slice, err := s.sliceManager.GetSliceForGlob(glob)
 	if err != nil {
-		return 0, ErrNotFound
+		return 0, err
 	}
 
 	blockNum, err := slice.GetBlockByGlob(glob)
