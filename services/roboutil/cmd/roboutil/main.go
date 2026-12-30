@@ -141,7 +141,7 @@ func restoreSummary(cfg restoreConfig, res *coresource.RestoreResult) string {
 		}
 	}
 	if res.KeptThrough > 0 {
-		fmt.Fprintf(&b, "Slices that were already here were not checked. This checks them:\n\n  coreverify --full --data-path %s\n", core)
+		fmt.Fprintf(&b, "This run did not check the slices that were already here. This checks them:\n\n  coreverify --full --data-path %s\n", core)
 	}
 	b.WriteString("\nStart the services in this order: ")
 	if res.SnapshotPath != "" {
@@ -150,6 +150,9 @@ func restoreSummary(cfg restoreConfig, res *coresource.RestoreResult) string {
 		b.WriteString("nodeos, ")
 	}
 	b.WriteString("coreindex, actionindex, txindex.\n")
+	if res.KeptThrough > 0 && res.SnapshotPath != "" {
+		b.WriteString("Leave --snapshot out if nodeos already has chain state; it then continues from its own last block.\n")
+	}
 	return b.String()
 }
 
