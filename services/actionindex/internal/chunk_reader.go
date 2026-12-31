@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"bytes"
 	"sort"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -710,17 +711,7 @@ func (r *ChunkReader) GetWithSeqRange(account uint64, minSeq, maxSeq uint64, lim
 
 	if descending {
 		seekKey := makeAccountActionsKey(account, maxSeq)
-		if !iter.SeekGE(seekKey) {
-			if !iter.Last() {
-				return seqs, nil
-			}
-		}
-		_, baseSeq, ok := parseAccountActionsKey(iter.Key())
-		if ok && baseSeq > maxSeq {
-			if !iter.Prev() {
-				return seqs, nil
-			}
-		}
+		seekAtOrBelow(iter, seekKey)
 
 		for iter.Valid() && len(seqs) < limit {
 			_, baseSeq, ok := parseAccountActionsKey(iter.Key())
@@ -750,19 +741,7 @@ func (r *ChunkReader) GetWithSeqRange(account uint64, minSeq, maxSeq uint64, lim
 		}
 	} else {
 		seekKey := makeAccountActionsKey(account, minSeq)
-		if !iter.SeekGE(seekKey) {
-			if !iter.First() {
-				return seqs, nil
-			}
-		}
-		_, baseSeq, ok := parseAccountActionsKey(iter.Key())
-		if ok && baseSeq > minSeq {
-			// Try to go back to previous chunk that might contain minSeq
-			if !iter.Prev() || !iter.Valid() {
-				// No previous chunk, go back to first
-				iter.First()
-			}
-		} else if !ok {
+		if !seekAtOrBelow(iter, seekKey) {
 			iter.First()
 		}
 
@@ -833,19 +812,7 @@ func (r *ChunkReader) StreamWithSeqRange(account uint64, minSeq, maxSeq uint64, 
 
 	// Ascending order iteration
 	seekKey := makeAccountActionsKey(account, minSeq)
-	if !iter.SeekGE(seekKey) {
-		if !iter.First() {
-			// No data, check WAL
-			return r.streamWALSeqs(account, minSeq, maxSeq, callback)
-		}
-	}
-
-	_, baseSeq, ok := parseAccountActionsKey(iter.Key())
-	if ok && baseSeq > minSeq {
-		if !iter.Prev() || !iter.Valid() {
-			iter.First()
-		}
-	} else if !ok {
+	if !seekAtOrBelow(iter, seekKey) {
 		iter.First()
 	}
 
@@ -917,17 +884,7 @@ func (r *ChunkReader) GetContractActionWithSeqRange(account, contract, action ui
 
 	if descending {
 		seekKey := makeContractActionKey(account, contract, action, maxSeq)
-		if !iter.SeekGE(seekKey) {
-			if !iter.Last() {
-				return seqs, nil
-			}
-		}
-		_, _, _, baseSeq, ok := parseContractActionKey(iter.Key())
-		if ok && baseSeq > maxSeq {
-			if !iter.Prev() {
-				return seqs, nil
-			}
-		}
+		seekAtOrBelow(iter, seekKey)
 
 		for iter.Valid() && len(seqs) < limit {
 			_, _, _, baseSeq, ok := parseContractActionKey(iter.Key())
@@ -957,17 +914,7 @@ func (r *ChunkReader) GetContractActionWithSeqRange(account, contract, action ui
 		}
 	} else {
 		seekKey := makeContractActionKey(account, contract, action, minSeq)
-		if !iter.SeekGE(seekKey) {
-			if !iter.First() {
-				return seqs, nil
-			}
-		}
-		_, _, _, baseSeq, ok := parseContractActionKey(iter.Key())
-		if ok && baseSeq > minSeq {
-			if !iter.Prev() || !iter.Valid() {
-				iter.First()
-			}
-		} else if !ok {
+		if !seekAtOrBelow(iter, seekKey) {
 			iter.First()
 		}
 
@@ -1038,17 +985,7 @@ func (r *ChunkReader) GetContractWildcardWithSeqRange(account, contract uint64, 
 
 	if descending {
 		seekKey := makeContractWildcardKey(account, contract, maxSeq)
-		if !iter.SeekGE(seekKey) {
-			if !iter.Last() {
-				return seqs, nil
-			}
-		}
-		_, _, baseSeq, ok := parseContractWildcardKey(iter.Key())
-		if ok && baseSeq > maxSeq {
-			if !iter.Prev() {
-				return seqs, nil
-			}
-		}
+		seekAtOrBelow(iter, seekKey)
 
 		for iter.Valid() && len(seqs) < limit {
 			_, _, baseSeq, ok := parseContractWildcardKey(iter.Key())
@@ -1078,15 +1015,7 @@ func (r *ChunkReader) GetContractWildcardWithSeqRange(account, contract uint64, 
 		}
 	} else {
 		seekKey := makeContractWildcardKey(account, contract, minSeq)
-		if !iter.SeekGE(seekKey) {
-			if !iter.First() {
-				return seqs, nil
-			}
-		}
-		_, _, baseSeq, ok := parseContractWildcardKey(iter.Key())
-		if ok && baseSeq > minSeq && iter.Prev() {
-			_, _, baseSeq, _ = parseContractWildcardKey(iter.Key())
-		} else if !ok {
+		if !seekAtOrBelow(iter, seekKey) {
 			iter.First()
 		}
 
@@ -1138,6 +1067,14 @@ func (r *ChunkReader) GetContractWildcardWithSeqRange(account, contract uint64, 
 	}
 
 	return seqs, iter.Error()
+}
+
+// seekAtOrBelow moves iter to the last chunk that starts at or below seekKey, and reports false when there is none.
+func seekAtOrBelow(iter *pebble.Iterator, seekKey []byte) bool {
+	if !iter.SeekGE(seekKey) {
+		return iter.Last()
+	}
+	return bytes.Equal(iter.Key(), seekKey) || iter.Prev()
 }
 
 func incrementPrefix(prefix []byte) []byte {
