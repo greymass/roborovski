@@ -3,18 +3,18 @@ module github.com/greymass/roborovski/services/roboutil
 go 1.25.3
 
 require (
-	github.com/greymass/roborovski/libraries/config v1.0.5
-	github.com/greymass/roborovski/libraries/logger v1.0.5
-	github.com/greymass/roborovski/services/coreindex v1.0.5
+	github.com/greymass/roborovski/libraries/config v1.0.6
+	github.com/greymass/roborovski/libraries/logger v1.0.6
+	github.com/greymass/roborovski/services/coreindex v1.0.6
 )
 
 require (
 	github.com/DataDog/zstd v1.5.7 // indirect
 	github.com/greymass/go-eosio v0.2.8 // indirect
-	github.com/greymass/roborovski/libraries/abicache v1.0.5 // indirect
-	github.com/greymass/roborovski/libraries/chain v1.0.5 // indirect
-	github.com/greymass/roborovski/libraries/compression v1.0.5 // indirect
-	github.com/greymass/roborovski/libraries/coremanifest v1.0.5 // indirect
+	github.com/greymass/roborovski/libraries/abicache v1.0.6 // indirect
+	github.com/greymass/roborovski/libraries/chain v1.0.6 // indirect
+	github.com/greymass/roborovski/libraries/compression v1.0.6 // indirect
+	github.com/greymass/roborovski/libraries/coremanifest v1.0.6 // indirect
 	github.com/klauspost/compress v1.18.1 // indirect
 )
 
