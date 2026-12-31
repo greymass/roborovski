@@ -190,7 +190,7 @@ func TestStreamGuarantee_ChaosReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	idx.SetBulkMode(false)
-	defer idx.walCompactor.Stop()
+	defer idx.Close()
 	b.SetState(100, 100)
 	b.SetLiveMode(true)
 

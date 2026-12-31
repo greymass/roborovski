@@ -32,7 +32,7 @@ func newRunFixture(t *testing.T, seqs []uint64) *runFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { idx.walCompactor.Stop() })
+	t.Cleanup(func() { idx.Close() })
 	f := &runFixture{
 		idx:    idx,
 		reader: &stubBaseReader{bySeq: map[uint64]chain.ActionTrace{}},

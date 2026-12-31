@@ -31,7 +31,7 @@ func TestProcessBlock_PublishesHeadOnlyAfterCommit(t *testing.T) {
 	}
 	// Live mode indexes through the WAL, where the commit is the visibility point.
 	idx.SetBulkMode(false)
-	defer idx.walCompactor.Stop()
+	defer idx.Close()
 
 	b := NewActionBroadcaster()
 	b.SetState(100, 100)
