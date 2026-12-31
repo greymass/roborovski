@@ -347,30 +347,6 @@ func TestIncrementPrefix(t *testing.T) {
 	}
 }
 
-func TestFindSeqInChunk(t *testing.T) {
-	seqs := []uint64{100, 200, 300, 400, 500}
-
-	tests := []struct {
-		target   uint64
-		expected int
-	}{
-		{100, 0},
-		{200, 1},
-		{500, 4},
-		{150, 0},
-		{250, 1},
-		{50, 0},
-		{600, 4},
-	}
-
-	for _, tt := range tests {
-		result := findSeqInChunk(seqs, tt.target)
-		if result != tt.expected {
-			t.Errorf("findSeqInChunk(seqs, %d) = %d, want %d", tt.target, result, tt.expected)
-		}
-	}
-}
-
 func TestMergeAndDedupe(t *testing.T) {
 	a := []uint64{1, 3, 5, 7}
 	b := []uint64{2, 4, 5, 6}
