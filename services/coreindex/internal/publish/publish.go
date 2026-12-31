@@ -43,6 +43,8 @@ type Config struct {
 	Erase     bool // remove all history under both roots after taking the locks
 
 	VerifyChainOnly bool // refuse a binding of another chain but never record ChainID
+
+	BeforeEpoch func(next uint64) error // runs before a manifest with a new epoch is written
 }
 
 // Publisher owns both storage roots for the life of the process and publishes commits through the manifest.

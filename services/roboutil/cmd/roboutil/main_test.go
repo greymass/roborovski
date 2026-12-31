@@ -24,9 +24,14 @@ func TestRestoreSummarySaysWhenToLeaveOutTheSnapshot(t *testing.T) {
 }
 
 func TestRestoreSummarySaysHowNodeosStartsAfterAReplacedSlice(t *testing.T) {
-	res := &coresource.RestoreResult{Head: 20000, KeptThrough: 20000, Downloaded: 1}
-	got := restoreSummary(restoreConfig{IndexStorage: "/core", ReplaceSlice: []string{"1"}}, res)
-	if !strings.Contains(got, "--replay-blockchain and --snapshot, on a snapshot at or below block 20000") {
-		t.Errorf("summary of a replaced slice:\n%s", got)
+	res := &coresource.RestoreResult{Head: 20000, KeptThrough: 20000, Downloaded: 1, KeptBuffer: true}
+	cfg := restoreConfig{IndexStorage: "/core", ReplaceSlice: []string{"1"}}
+	hint := "--replay-blockchain and --snapshot, on a snapshot at or below block 20000"
+	if got := restoreSummary(cfg, res); strings.Contains(got, "snapshot") {
+		t.Errorf("summary when nodeos kept its buffer:\n%s", got)
+	}
+	res.KeptBuffer = false
+	if got := restoreSummary(cfg, res); !strings.Contains(got, hint) {
+		t.Errorf("summary without a buffer:\n%s", got)
 	}
 }

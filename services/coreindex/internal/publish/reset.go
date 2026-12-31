@@ -71,11 +71,23 @@ func (p *Publisher) ResetAll(hook func(ResetStep) error) (*ResetResult, error) {
 func (p *Publisher) BumpEpoch() error {
 	next := *p.manifest
 	next.Epoch++
-	if err := coremanifest.WriteManifest(p.cfg.CoreRoot, &next); err != nil {
+	if err := p.writeEpoch(&next); err != nil {
+		return err
+	}
+	return p.publishView()
+}
+
+func (p *Publisher) writeEpoch(next *coremanifest.Manifest) error {
+	if p.cfg.BeforeEpoch != nil {
+		if err := p.cfg.BeforeEpoch(next.Epoch); err != nil {
+			return err
+		}
+	}
+	if err := coremanifest.WriteManifest(p.cfg.CoreRoot, next); err != nil {
 		return fmt.Errorf("manifest: %w", err)
 	}
-	p.manifest = &next
-	return p.publishView()
+	p.manifest = next
+	return nil
 }
 
 func (p *Publisher) reset(n uint32, hook func(ResetStep) error) (*ResetResult, error) {
@@ -111,10 +123,9 @@ func (p *Publisher) reset(n uint32, hook func(ResetStep) error) (*ResetResult, e
 				return nil, fmt.Errorf("block ID of block %d: %w", n, err)
 			}
 		}
-		if err := coremanifest.WriteManifest(p.cfg.CoreRoot, &next); err != nil {
-			return nil, fmt.Errorf("manifest: %w", err)
+		if err := p.writeEpoch(&next); err != nil {
+			return nil, err
 		}
-		p.manifest = &next
 		res.Epoch = next.Epoch
 		res.ABIEntriesCut = m.ABIIndexLen - abiLen
 	}

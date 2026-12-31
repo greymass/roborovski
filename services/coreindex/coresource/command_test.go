@@ -43,7 +43,11 @@ func TestRestoredStorePassesCoreverify(t *testing.T) {
 
 	damage(t, core, 1)
 	run(2, "coreverify", "--full", "--data-path", core)
-	run(0, "roboutil", "core", "restore", "--chain", "jungle4", "--source", root, "--index-storage", core, "--replace-slice", "1")
+	replace := []string{"core", "restore", "--chain", "jungle4", "--source", root, "--index-storage", core, "--replace-slice", "1"}
+	if text := run(1, "roboutil", replace...); !strings.Contains(text, "--buffer-dir none") {
+		t.Fatalf("a store without a buffer: %s", text)
+	}
+	run(0, "roboutil", append(replace, "--buffer-dir", "none")...)
 	run(0, "coreverify", "--full", "--data-path", core)
 
 	if _, err := os.Stat("snapshots"); err == nil {

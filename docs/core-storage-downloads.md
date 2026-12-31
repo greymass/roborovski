@@ -19,6 +19,7 @@ Every slice is checked as it arrives and put in place, so a restore that stops c
 | --- | --- |
 | `--source` | Another publisher's web address, or a folder |
 | `--abi-source` | An ABI cache outside the core storage directory |
+| `--buffer-dir` | The `roborovski-writer-buffer-dir` of nodeos, when a store that nodeos writes is updated or repaired and the buffer is outside core storage. `none` when nodeos does not continue from its own state |
 | `--snapshot` | Your own nodeos snapshot, at or below the last block of the source |
 | `--downloads` | Downloads at the same time, 64 by default and at most 256. Some storage hosts limit the speed of each connection, and more downloads make a restore from them faster |
 | `--ignore-free-space` | Restore onto a compressed file system that has less free space than the unpacked files need |
@@ -30,6 +31,8 @@ Every slice is checked as it arrives and put in place, so a restore that stops c
 ```bash
 roboutil core restore --chain jungle4 --index-storage /data/roborovski/core --replace-slice 41,97
 ```
+
+nodeos continues from its own last block afterwards, because `roboutil` keeps the plugin's buffer of blocks that are not yet irreversible. It looks for the buffer inside core storage, and `--buffer-dir` names another place. When it finds no blocks there, it stops without changing the store. If the command is interrupted, run it again before you start nodeos.
 
 The damaged copy stays until the new one has arrived and passed its checks. If actionindex or txindex read the damaged slice, rebuild that index.
 

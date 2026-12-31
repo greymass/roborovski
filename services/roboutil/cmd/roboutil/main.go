@@ -34,6 +34,7 @@ type restoreConfig struct {
 	SnapshotDir     string   `name:"snapshot-dir" default:"./snapshots" help:"Directory for the nodeos snapshot"`
 	Snapshot        string   `name:"snapshot" help:"Your own nodeos snapshot file, in place of the one the publisher names"`
 	ReplaceSlice    []string `name:"replace-slice" help:"Download these slices again and change nothing else, by the numbers coreverify --full reports (comma-separated)"`
+	BufferDir       string   `name:"buffer-dir" help:"The roborovski-writer-buffer-dir of nodeos (default: buffer in the core storage directory); none when nodeos will not continue from its own state"`
 	Downloads       int      `name:"downloads" default:"64" min:"1" max:"256" help:"Downloads at the same time"`
 	IgnoreFreeSpace bool     `name:"ignore-free-space" help:"Restore although the disk has less free space than the files need, for a compressed file system"`
 }
@@ -108,7 +109,7 @@ func restore(ctx context.Context, args []string) error {
 		return err
 	}
 	o := coresource.RestoreOptions{
-		Chain: cfg.Chain, Source: cfg.Source, CoreRoot: cfg.IndexStorage, ABIRoot: cfg.ABISource, SnapshotDir: cfg.SnapshotDir, Snapshot: cfg.Snapshot,
+		Chain: cfg.Chain, Source: cfg.Source, CoreRoot: cfg.IndexStorage, ABIRoot: cfg.ABISource, SnapshotDir: cfg.SnapshotDir, Snapshot: cfg.Snapshot, BufferDir: cfg.BufferDir,
 		Downloads: cfg.Downloads, IgnoreFreeSpace: cfg.IgnoreFreeSpace, Agent: "roboutil/" + Version, Log: logf,
 	}
 	for _, text := range cfg.ReplaceSlice {
@@ -151,7 +152,9 @@ func restoreSummary(cfg restoreConfig, res *coresource.RestoreResult) string {
 	}
 	b.WriteString("coreindex, actionindex, txindex.\n")
 	if len(cfg.ReplaceSlice) > 0 {
-		fmt.Fprintf(&b, "Start nodeos this once with --replay-blockchain and --snapshot, on a snapshot at or below block %d. It cannot continue from its own state after a slice is replaced.\n", res.Head)
+		if !res.KeptBuffer {
+			fmt.Fprintf(&b, "If nodeos writes this store, start it this once with --replay-blockchain and --snapshot, on a snapshot at or below block %d. This run did not keep its buffer.\n", res.Head)
+		}
 	} else if res.KeptThrough > 0 && res.SnapshotPath != "" {
 		b.WriteString("Leave --snapshot out if nodeos already has chain state; it then continues from its own last block.\n")
 	}

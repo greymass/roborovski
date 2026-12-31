@@ -234,7 +234,7 @@ func testPublish(t *testing.T, core, to string, change func(*PublishOptions)) er
 
 func testRestore(t *testing.T, core, from string, change func(*RestoreOptions)) (*RestoreResult, error) {
 	t.Helper()
-	o := RestoreOptions{Chain: "jungle4", CoreRoot: core, Source: from, Downloads: 3, Agent: "test", Log: t.Logf, retryWait: time.Millisecond}
+	o := RestoreOptions{Chain: "jungle4", CoreRoot: core, Source: from, BufferDir: NoBuffer, Downloads: 3, Agent: "test", Log: t.Logf, retryWait: time.Millisecond}
 	if change != nil {
 		change(&o)
 	}

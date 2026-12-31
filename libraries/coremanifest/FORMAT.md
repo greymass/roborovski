@@ -51,6 +51,8 @@ Both roots record the same chain ID, UUID pair and slice span. A writer refuses 
 
 The manifest is the commit record and the only record of where a writer resumes. The store UUIDs must match the bindings. The head block ID lets a writer check blocks it applies again without reading the head record. Slices below the head slice are committed whole. The epoch starts at 1. It changes when a reset removes a suffix of slices, and before a writer replaces a slice below the head with another writer's copy, whose records can have other lengths.
 
+The writer plugin of nodeos stamps each segment of its buffer with the epoch, and at start it removes a segment from an older epoch. After a reset that is required, because the buffer can still hold the blocks the reset removed. A replaced slice leaves the head and the buffered blocks valid, so `roboutil` writes the next epoch into the segment headers before it writes the manifest. After an interruption between the two, the plugin refuses to start and keeps the segments, and the next `roboutil` run finishes the change.
+
 A writer replaces the manifest by writing a temporary file in `control`, syncing it, renaming it over `manifest`, and syncing `control`. Writers, `coreindex --recover`, `--reset-after-block` and `--preflight` read the manifest.
 
 ## Published view

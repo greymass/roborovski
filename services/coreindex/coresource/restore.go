@@ -32,6 +32,7 @@ type RestoreOptions struct {
 	ABIRoot         string
 	SnapshotDir     string
 	Snapshot        string // the operator's own snapshot file, in place of the catalog's
+	BufferDir       string // the writer plugin's buffer (default: buffer in core storage), or NoBuffer
 	ReplaceSlices   []uint32
 	Downloads       int
 	IgnoreFreeSpace bool
@@ -54,12 +55,14 @@ const (
 	stepCommitted                        // the manifest covers it
 	stepOldMoved                         // a damaged slice is out of the way and its copy is not in place
 	stepReplaced                         // the copy is in place
+	stepBuffer                           // the buffer of nodeos has the next epoch and the store does not
 )
 
 type RestoreResult struct {
 	Head         uint32
 	KeptThrough  uint32 // last block the store already held
 	Downloaded   int
+	KeptBuffer   bool // nodeos can continue from its own state
 	SnapshotPath string
 	Snapshot     *SnapshotInfo
 }
@@ -68,6 +71,7 @@ type restorer struct {
 	o       RestoreOptions
 	src     *source
 	pub     *publish.Publisher
+	buffer  *nodeosBuffer
 	staging string
 	res     RestoreResult
 
@@ -90,7 +94,7 @@ func Restore(ctx context.Context, o RestoreOptions) (*RestoreResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.pub, err = publish.Open(publish.Config{CoreRoot: o.CoreRoot, ABIRoot: o.ABIRoot, SliceSpan: sliceSpan, ChainID: chain, HeadID: blockID})
+	r.pub, err = publish.Open(publish.Config{CoreRoot: o.CoreRoot, ABIRoot: o.ABIRoot, SliceSpan: sliceSpan, ChainID: chain, HeadID: blockID, BeforeEpoch: r.keepBuffer})
 	if errors.Is(err, coremanifest.ErrLocked) {
 		return nil, fmt.Errorf("%w; stop nodeos and every Roborovski service of this store first", err)
 	}
@@ -101,6 +105,9 @@ func Restore(ctx context.Context, o RestoreOptions) (*RestoreResult, error) {
 
 	p, err := r.plan()
 	if err != nil {
+		return nil, err
+	}
+	if err := r.findBuffer(p); err != nil {
 		return nil, err
 	}
 	if err := r.checkSpace(p); err != nil {
@@ -279,6 +286,41 @@ func (r *restorer) checkMeeting(p *plan, headID [32]byte) error {
 		return nil
 	}
 	return nil
+}
+
+// findBuffer looks for the blocks nodeos needs to continue from its own state, when this run will change the epoch.
+func (r *restorer) findBuffer(p *plan) error {
+	unfinished := !p.complete && p.head != p.keep*sliceSpan
+	if r.o.BufferDir == NoBuffer || r.pub.Adopting() || (len(p.swap) == 0 && !unfinished) {
+		return nil
+	}
+	dir := r.o.BufferDir
+	if dir == "" {
+		dir = filepath.Join(r.o.CoreRoot, "buffer")
+	}
+	m := r.pub.Manifest()
+	r.buffer = &nodeosBuffer{dir: dir, store: m.CoreUUID}
+	found, err := r.buffer.holdsBlocks(m.Epoch)
+	if err != nil {
+		return fmt.Errorf("the buffer of nodeos: %w", err)
+	}
+	r.res.KeptBuffer = found
+	// A store that only grows ends above the blocks nodeos waits for, so it does not need them.
+	if !found && (len(p.swap) > 0 || r.o.BufferDir != "") {
+		return fmt.Errorf("%s holds no blocks that nodeos could continue from, and nothing was changed. If nodeos has a roborovski-writer-buffer-dir, name it with --buffer-dir. If nodeos does not write this store, or you will start it from a snapshot, use --buffer-dir %s", dir, NoBuffer)
+	}
+	return nil
+}
+
+// keepBuffer runs before every change of the epoch.
+func (r *restorer) keepBuffer(next uint64) error {
+	if r.buffer == nil {
+		return nil
+	}
+	if err := r.buffer.carry(next); err != nil {
+		return fmt.Errorf("the buffer of nodeos: %w", err)
+	}
+	return r.step(stepBuffer, 0)
 }
 
 func (r *restorer) checkSpace(p *plan) error {
