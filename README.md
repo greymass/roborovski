@@ -1,6 +1,6 @@
 # Roborovski
 
-High-performance blockchain history infrastructure for Antelope networks.
+Roborovski is open source software that gives apps the full history of an Antelope network and streams new activity to them live. The documentation is at [roborovski.io](https://roborovski.io).
 
 Roborovski provides:
 - Efficient block/transaction storage with sliced architecture
@@ -17,9 +17,9 @@ make verify   # Full validation
 
 ## Documentation
 
-Operators who run nodeos with `eosio::roborovski_writer_plugin`, or move a store between trace_api mode and plugin mode, start at [docs/direct-ingestion](docs/direct-ingestion/README.md).
-
-To start from core storage that someone else published, or to publish your own, read [docs/core-storage-downloads.md](docs/core-storage-downloads.md).
+- [Start Building](https://roborovski.io/api/start-building/): request an account's history and follow live activity from your app.
+- [Choosing a Setup](https://roborovski.io/guides/choosing-a-setup/): run Roborovski on your own server, from a download, a block log or the chain's peers.
+- [Core storage downloads](docs/core-storage-downloads.md): publish your server's core storage for others to download.
 
 ## License
 

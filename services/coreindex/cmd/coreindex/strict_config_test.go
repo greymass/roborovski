@@ -25,7 +25,7 @@ func TestConfigRejectsUnknownINI(t *testing.T) {
 func TestConfigExamples(t *testing.T) {
 	for _, name := range []string{"coreindex-read-only.conf", "coreindex-trace.conf"} {
 		t.Run(name, func(t *testing.T) {
-			path := filepath.Join("..", "..", "..", "..", "docs", "direct-ingestion", "examples", name)
+			path := filepath.Join("testdata", name)
 			if _, err := loadConfig([]string{"--config", path}); err != nil {
 				t.Fatal(err)
 			}
